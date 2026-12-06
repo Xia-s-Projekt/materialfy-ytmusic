@@ -21,15 +21,18 @@ Item {
     readonly property bool coverOnly: root.tab === ""
     property bool videoMode: false
     property bool videoTheater: false
+    property bool theaterDrawerOpen: false
     property bool videoFullscreen: false
     property real _preMuteVolume: 0.7
     readonly property bool hasVideo: Player.hasVideo === true
     readonly property bool showingVideo: root.visible && root.open && root.videoMode && root.hasVideo
     onShowingVideoChanged: {
-        if (!showingVideo) {
+        if (!showingVideo)
             videoFullscreen = false
-            videoTheater = false
-        }
+    }
+    onVideoTheaterChanged: {
+        if (!videoTheater)
+            theaterDrawerOpen = false
     }
     // Background build of the tabs after the player opens: the first click has no cold build
     property bool _tabsWarmed: false
@@ -95,20 +98,21 @@ Item {
     function hide() {
         videoFullscreen = false
         videoTheater = false
+        theaterDrawerOpen = false
         open = false
     }
 
     visible: reveal > 0
     opacity: Theme.reducedMotion ? reveal : 1
     focus: open
-    Keys.onEscapePressed: videoFullscreen ? videoFullscreen = false : videoTheater ? videoTheater = false : compact && sheetOpen ? sheetOpen = false : hide()
+    Keys.onEscapePressed: videoFullscreen ? videoFullscreen = false : theaterDrawerOpen ? theaterDrawerOpen = false : videoTheater ? videoTheater = false : compact && sheetOpen ? sheetOpen = false : hide()
     Keys.onPressed: e => {
         if (!root.open || !Player.hasTrack)
             return
         const noMod = (e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) === 0
         const shiftOnly = (e.modifiers & Qt.ShiftModifier) !== 0 && noMod
         if (noMod && !(e.modifiers & Qt.ShiftModifier)) {
-            if (e.key === Qt.Key_T && root.showingVideo) {
+            if (e.key === Qt.Key_T) {
                 root.videoFullscreen = false
                 root.videoTheater = !root.videoTheater
                 e.accepted = true
@@ -294,6 +298,7 @@ Item {
         // Top bar: collapse + the queue/lyrics switch (above the right column)
         RowLayout {
             id: topRow
+            z: 35
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.top: parent.top
@@ -350,6 +355,10 @@ Item {
             anchors.right: parent.right
             anchors.margins: root.layoutCompact ? 16 : 32
             anchors.topMargin: 8
+            opacity: root.videoTheater || root.videoFullscreen ? 0 : 1
+            visible: opacity > 0.001
+            enabled: !root.videoTheater && !root.videoFullscreen
+            Behavior on opacity { NumberAnimation { duration: Theme.motion.effectsFast } }
 
             // ---- Player column (on the left, inset from the edge): cover and controls ----
             ColumnLayout {
@@ -465,7 +474,7 @@ Item {
 
                     Row {
                         id: videoControls
-                        readonly property bool shown: root.showingVideo && videoStage.ready && !root.videoFullscreen && !root.videoTheater && stageHover.hovered
+                        readonly property bool shown: root.visible && root.open && !root.videoFullscreen && !root.videoTheater && stageHover.hovered && (root.showingVideo ? videoStage.ready : Player.hasTrack)
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
                         anchors.margins: 10
@@ -483,19 +492,29 @@ Item {
 
                         IconButton {
                             id: stageQualityBtn
-                            visible: (Player.videoQualities ?? []).length > 0
+                            visible: root.showingVideo && (Player.videoQualities ?? []).length > 0
                             icon: "tune"
                             style: "tonal"
                             size: "s"
                             onClicked: root._openQualityMenu(stageQualityBtn)
                         }
                         IconButton {
-                            icon: "expand_content"
+                            icon: ""
                             style: "tonal"
                             size: "s"
                             onClicked: root.videoTheater = true
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 18
+                                height: 12
+                                radius: 2
+                                color: "transparent"
+                                border.width: 1.8
+                                border.color: Theme.fgSecondaryContainer
+                            }
                         }
                         IconButton {
+                            visible: root.showingVideo
                             icon: "open_in_full"
                             style: "tonal"
                             size: "s"
@@ -817,7 +836,7 @@ Item {
                 }
             }
         }
-        // Theater mode overlay: large 16:9 cinema stage + compact bottom transport bar
+        // Theater mode overlay: large cinema stage (video or cover) + slide-up Queue/Lyrics drawer + compact bottom bar
         Item {
             id: theaterHost
             anchors.fill: parent
@@ -830,11 +849,129 @@ Item {
             Item {
                 id: theaterVideoSlot
                 anchors.top: parent.top
+                anchors.topMargin: topRow.height + 24
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: theaterBar.top
-                anchors.margins: 20
+                anchors.leftMargin: 24
+                anchors.rightMargin: root.theaterDrawerOpen && !root.layoutCompact ? theaterDrawer.width + 44 : 24
                 anchors.bottomMargin: 12
+                Behavior on anchors.rightMargin { NumberAnimation { duration: Theme.motion.spatialDefault; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.motion.emphasized } }
+
+                NowPlayingCover {
+                    id: theaterCover
+                    visible: !root.showingVideo
+                    anchors.centerIn: parent
+                    readonly property real s: Math.max(160, Math.min(parent.width, parent.height, 560))
+                    width: s
+                    height: s
+                    source: Player.coverLarge !== "" ? Player.coverLarge : Player.cover
+                    restShape: "softSquare"
+                    direction: Player.direction
+                    pulse: Settings.coverPulse && Player.isLocal === true ? left.beat : 0
+                    spinning: Settings.coverSpin && Player.playing && root.open && Player.isLocal === true
+                }
+            }
+
+            // Right-side supporting pane Queue / Lyrics drawer in Theater mode
+            Rectangle {
+                id: theaterDrawer
+                anchors.top: parent.top
+                anchors.topMargin: topRow.height + 24
+                anchors.bottom: theaterBar.top
+                anchors.bottomMargin: 14
+                anchors.right: parent.right
+                anchors.rightMargin: root.layoutCompact ? 16 : 24
+                width: root.layoutCompact ? parent.width - 32 : Math.min(440, Math.max(340, parent.width * 0.34))
+                radius: Theme.shape.extraLarge
+                color: Theme.surfaceContainer
+                z: 10
+                clip: true
+                opacity: root.theaterDrawerOpen ? 1 : 0
+                visible: opacity > 0.001
+                enabled: root.theaterDrawerOpen
+                Behavior on opacity { NumberAnimation { duration: Theme.motion.effectsDefault } }
+                transform: Translate {
+                    y: root.theaterDrawerOpen ? 0 : 48
+                    Behavior on y { NumberAnimation { duration: Theme.motion.spatialDefault; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.motion.emphasized } }
+                }
+
+                ColumnLayout {
+                    anchors.fill: parent
+                    anchors.margins: 16
+                    spacing: 12
+
+                    IconButton {
+                        visible: Player.source === "radio" && !Player.isEpisode
+                        icon: "thumb_down"
+                        size: "s"
+                        enabled: Player.hasTrack
+                        onClicked: Library.dislike(Player.track)
+                    }
+                    IconButton {
+                        icon: "favorite"
+                        size: "s"
+                        checkable: true; autoToggle: false
+                        checked: Player.hasTrack && Library.likesRevision >= 0 && Library.isLiked(Player.trackId)
+                        enabled: Player.hasTrack
+                        style: checked ? "tonal" : "standard"
+                        onClicked: Library.toggleLike(Player.track)
+                    }
+                    IconButton {
+                        icon: "more_horiz"
+                        size: "s"
+                        enabled: Player.hasTrack
+                        onClicked: {
+                            const p = mapToItem(null, width / 2, 0)
+                            Catalog.requestTrackMenu(Player.track, p.x, p.y)
+                        }
+                    }
+                    IconButton {
+                        visible: !root.layoutCompact
+                        icon: Player.volume <= 0 ? "volume_off" : "volume_up"
+                        size: "s"
+                        onClicked: Player.toggleMute()
+                    }
+                    Slider {
+                        visible: !root.layoutCompact
+                        Layout.preferredWidth: 72
+                        value: Player.volume
+                        onMoved: v => Player.volume = v
+                    }
+                    ButtonGroup {
+                        Layout.alignment: Qt.AlignHCenter
+                        size: "s"
+                        model: [
+                            { text: I18n.t("Up next"), icon: "queue_music" },
+                            { text: I18n.t("Lyrics"), icon: "title" }
+                        ]
+                        currentIndex: root.tab === "lyrics" ? 1 : 0
+                        onActivated: i => root.tab = i === 0 ? "queue" : "lyrics"
+                    }
+
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+
+                        Loader {
+                            anchors.fill: parent
+                            asynchronous: true
+                            active: root.theaterDrawerOpen && root.tab !== "lyrics"
+                            visible: root.tab !== "lyrics"
+                            sourceComponent: QueueView { anchors.fill: parent; compact: true }
+                        }
+                        Loader {
+                            anchors.fill: parent
+                            asynchronous: true
+                            active: root.theaterDrawerOpen && root.tab === "lyrics"
+                            visible: root.tab === "lyrics"
+                            sourceComponent: LyricsView {
+                                anchors.fill: parent
+                                baseFontSize: Math.max(22, Math.min(32, root.width / 42))
+                            }
+                        }
+                    }
+                }
             }
 
             Rectangle {
@@ -846,6 +983,7 @@ Item {
                 height: 72
                 radius: height / 2
                 color: Theme.surfaceContainerHighest
+                z: 15
                 transform: Translate {
                     y: root.videoTheater && !root.videoFullscreen ? 0 : 28
                     Behavior on y { NumberAnimation { duration: Theme.motion.spatialDefault; easing.type: Easing.OutBack } }
@@ -857,6 +995,19 @@ Item {
                     anchors.rightMargin: 16
                     spacing: 8
 
+                    IconButton {
+                        icon: Player.isEpisode ? "replay_10" : "shuffle"
+                        size: "s"
+                        checkable: !Player.isEpisode; autoToggle: false; checked: !Player.isEpisode && Player.shuffle
+                        enabled: Player.isEpisode || Player.source !== "radio"
+                        style: checked ? "tonal" : "standard"
+                        onClicked: {
+                            if (Player.isEpisode)
+                                Player.seekRelative(-10000)
+                            else
+                                Player.shuffle = !Player.shuffle
+                        }
+                    }
                     IconButton { icon: "skip_previous"; iconColor: Theme.fgSurface; onClicked: Player.previous() }
                     PlayButton {
                         size: 48
@@ -866,6 +1017,13 @@ Item {
                         onClicked: Player.togglePlay()
                     }
                     IconButton { icon: "skip_next"; iconColor: Theme.fgSurface; onClicked: Player.next() }
+                    IconButton {
+                        icon: Player.isEpisode ? "forward_30" : Player.repeat === "one" ? "repeat_one" : "repeat"
+                        size: "s"
+                        checkable: !Player.isEpisode; autoToggle: false; checked: !Player.isEpisode && Player.repeat !== "off"
+                        style: checked ? "tonal" : "standard"
+                        onClicked: Player.isEpisode ? Player.seekRelative(30000) : Player.cycleRepeat()
+                    }
 
                     ColumnLayout {
                         Layout.fillWidth: true
@@ -903,20 +1061,83 @@ Item {
                     }
 
                     IconButton {
+                        visible: Player.source === "radio" && !Player.isEpisode
+                        icon: "thumb_down"
+                        size: "s"
+                        enabled: Player.hasTrack
+                        onClicked: Library.dislike(Player.track)
+                    }
+                    IconButton {
+                        icon: "favorite"
+                        size: "s"
+                        checkable: true; autoToggle: false
+                        checked: Player.hasTrack && Library.likesRevision >= 0 && Library.isLiked(Player.trackId)
+                        enabled: Player.hasTrack
+                        style: checked ? "tonal" : "standard"
+                        onClicked: Library.toggleLike(Player.track)
+                    }
+                    IconButton {
+                        icon: "more_horiz"
+                        size: "s"
+                        enabled: Player.hasTrack
+                        onClicked: {
+                            const p = mapToItem(null, width / 2, 0)
+                            Catalog.requestTrackMenu(Player.track, p.x, p.y)
+                        }
+                    }
+                    IconButton {
+                        visible: !root.layoutCompact
+                        icon: Player.volume <= 0 ? "volume_off" : "volume_up"
+                        size: "s"
+                        onClicked: Player.toggleMute()
+                    }
+                    Slider {
+                        visible: !root.layoutCompact
+                        Layout.preferredWidth: 72
+                        value: Player.volume
+                        onMoved: v => Player.volume = v
+                    }
+                    ButtonGroup {
+                        visible: root.hasVideo
+                        size: "xs"
+                        model: [
+                            { text: I18n.t("Song"), icon: "music_note" },
+                            { text: I18n.t("Video"), icon: "play_arrow" }
+                        ]
+                        currentIndex: root.videoMode ? 1 : 0
+                        onActivated: i => root.videoMode = (i === 1)
+                    }
+                    IconButton {
                         id: theaterQualityBtn
-                        visible: (Player.videoQualities ?? []).length > 0
+                        visible: root.showingVideo && (Player.videoQualities ?? []).length > 0
                         icon: "tune"
                         onClicked: root._openQualityMenu(theaterQualityBtn)
                     }
                     IconButton {
+                        icon: ""
+                        style: "tonal"
+                        onClicked: root.videoTheater = false
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: 18
+                            height: 12
+                            radius: 2
+                            color: "transparent"
+                            border.width: 1.8
+                            border.color: Theme.fgSecondaryContainer
+                        }
+                    }
+                    IconButton {
+                        visible: root.showingVideo
                         icon: "open_in_full"
                         onClicked: root.videoFullscreen = true
                     }
                     IconButton {
                         icon: "keyboard_arrow_down"
-                        rotation: 180
-                        style: "tonal"
-                        onClicked: root.videoTheater = false
+                        rotation: root.theaterDrawerOpen ? 0 : 180
+                        Behavior on rotation { NumberAnimation { duration: Theme.motion.spatialFast; easing.type: Easing.OutBack } }
+                        style: root.theaterDrawerOpen ? "tonal" : "standard"
+                        onClicked: root.theaterDrawerOpen = !root.theaterDrawerOpen
                     }
                 }
             }

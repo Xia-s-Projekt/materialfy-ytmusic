@@ -1,5 +1,6 @@
 import QtQuick
 import QtMultimedia
+import Md3
 import Materialfy.Core
 
 // Muted video surface synced to Rust audio playback (Player.positionMs / Player.playing).
@@ -134,5 +135,55 @@ Item {
         anchors.fill: parent
         visible: root.active
         fillMode: VideoOutput.PreserveAspectFit
+    }
+
+    // Material 3 loading skeleton while initial video frames are loading
+    Rectangle {
+        id: videoSkeleton
+        anchors.fill: parent
+        radius: root.radius
+        color: Theme.surfaceContainerHigh
+        clip: true
+        opacity: root.active && !root.ready ? 1 : 0
+        visible: opacity > 0.001
+        Behavior on opacity { NumberAnimation { duration: Theme.motion.effectsDefault } }
+
+        Rectangle {
+            id: pulseFill
+            anchors.fill: parent
+            radius: root.radius
+            color: Theme.surfaceContainerHighest
+            opacity: 0.45
+            SequentialAnimation on opacity {
+                running: videoSkeleton.visible && !Theme.reducedMotion && !Theme.lowPower && !Theme.quiet
+                loops: Animation.Infinite
+                NumberAnimation { from: 0.25; to: 0.65; duration: 900; easing.type: Easing.InOutSine }
+                NumberAnimation { from: 0.65; to: 0.25; duration: 900; easing.type: Easing.InOutSine }
+            }
+        }
+
+        LoadingIndicator {
+            anchors.centerIn: parent
+            size: 44
+            visible: videoSkeleton.visible
+        }
+    }
+
+    // Subtle re-buffering indicator when a ready video stalls/seeks
+    Rectangle {
+        anchors.centerIn: parent
+        width: 52
+        height: 52
+        radius: 26
+        color: Qt.alpha(Theme.surfaceContainerHigh, 0.85)
+        opacity: root.ready && root.loading ? 1 : 0
+        visible: opacity > 0.001
+        Behavior on opacity { NumberAnimation { duration: Theme.motion.effectsFast } }
+
+        LoadingIndicator {
+            anchors.centerIn: parent
+            size: 36
+            visible: parent.visible
+        }
     }
 }

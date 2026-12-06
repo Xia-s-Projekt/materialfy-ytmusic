@@ -520,12 +520,12 @@ impl LibraryService {
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
                 .or_else(|| {
-                    (!record.track.album_id.is_empty())
-                        .then(|| format!("ytmusic:album:{}", record.track.album_id))
-                })
-                .or_else(|| {
                     (!record.track.track_id.is_empty())
                         .then(|| format!("ytmusic:track:{}", record.track.track_id))
+                })
+                .or_else(|| {
+                    (!record.track.album_id.is_empty())
+                        .then(|| format!("ytmusic:album:{}", record.track.album_id))
                 })
                 .unwrap_or_default();
             if uri.is_empty() || !seen.insert(uri.clone()) {
