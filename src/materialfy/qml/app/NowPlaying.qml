@@ -901,43 +901,6 @@ Item {
                     anchors.margins: 16
                     spacing: 12
 
-                    IconButton {
-                        visible: Player.source === "radio" && !Player.isEpisode
-                        icon: "thumb_down"
-                        size: "s"
-                        enabled: Player.hasTrack
-                        onClicked: Library.dislike(Player.track)
-                    }
-                    IconButton {
-                        icon: "favorite"
-                        size: "s"
-                        checkable: true; autoToggle: false
-                        checked: Player.hasTrack && Library.likesRevision >= 0 && Library.isLiked(Player.trackId)
-                        enabled: Player.hasTrack
-                        style: checked ? "tonal" : "standard"
-                        onClicked: Library.toggleLike(Player.track)
-                    }
-                    IconButton {
-                        icon: "more_horiz"
-                        size: "s"
-                        enabled: Player.hasTrack
-                        onClicked: {
-                            const p = mapToItem(null, width / 2, 0)
-                            Catalog.requestTrackMenu(Player.track, p.x, p.y)
-                        }
-                    }
-                    IconButton {
-                        visible: !root.layoutCompact
-                        icon: Player.volume <= 0 ? "volume_off" : "volume_up"
-                        size: "s"
-                        onClicked: Player.toggleMute()
-                    }
-                    Slider {
-                        visible: !root.layoutCompact
-                        Layout.preferredWidth: 72
-                        value: Player.volume
-                        onMoved: v => Player.volume = v
-                    }
                     ButtonGroup {
                         Layout.alignment: Qt.AlignHCenter
                         size: "s"
