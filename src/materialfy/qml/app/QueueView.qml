@@ -215,35 +215,19 @@ Item {
 
         section.property: "section"
         section.criteria: ViewSection.FullString
-        section.delegate: Column {
+        section.delegate: QueueSectionHeader {
             id: sec
             required property string section
             width: list.width
-            spacing: 4
-
-            Item {
-                width: parent.width
-                height: sec.section === "context" && root.dropZoneShown ? zone.height + 8 : 0
-                visible: height > 0
-                QueueDropZone {
-                    id: zone
-                    y: 8
-                    width: parent.width
-                    active: dropZoneHover.containsDrag
-                }
-            }
-            QueueSectionHeader {
-                width: parent.width
-                title: sec.section === "current" ? I18n.t("Now playing")
-                     : sec.section === "manual" ? I18n.t("Next in queue")
-                     : Player.contextTitle !== "" ? I18n.t("Next from “{0}”", Player.contextTitle) : I18n.t("Next up")
-                count: sec.section === "manual" ? Player.manualCount : -1
-                actionIcon: sec.section === "manual" && Player.canClearQueue ? "clear_all" : ""
-                actionText: I18n.t("Clear")
-                note: sec.section === "manual" && Player.remote ? I18n.t("New tracks go to the end")
-                    : sec.section === "context" && root.dragFrom >= 0 ? I18n.t("Can't drop here") : ""
-                onAction: root.clearQueue()
-            }
+            title: sec.section === "current" ? I18n.t("Now playing")
+                 : sec.section === "manual" ? I18n.t("Next in queue")
+                 : Player.contextTitle !== "" ? I18n.t("Next from “{0}”", Player.contextTitle) : I18n.t("Next up")
+            count: sec.section === "manual" ? Player.manualCount : -1
+            actionIcon: sec.section === "manual" && Player.canClearQueue ? "clear_all" : ""
+            actionText: I18n.t("Clear")
+            note: sec.section === "manual" && Player.remote ? I18n.t("New tracks go to the end")
+                : sec.section === "context" && root.dragFrom >= 0 ? I18n.t("Can't drop here") : ""
+            onAction: root.clearQueue()
         }
 
         delegate: Item {
@@ -331,8 +315,9 @@ Item {
                 }
             }
             QueueDropZone {
-                visible: root.contextRows === 0 && root.dropZoneShown
+                visible: dropZoneHover.containsDrag && root.dropZoneShown
                 width: parent.width
+                height: implicitHeight
                 active: dropZoneHover.containsDrag
             }
             Item { width: 1; height: root.compact ? 16 : 24 }

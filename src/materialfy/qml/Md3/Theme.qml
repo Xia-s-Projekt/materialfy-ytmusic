@@ -340,12 +340,12 @@ Item {
     // MD3 Expressive springs are approximated with overshoot curves (OutBack),
     // effects (color, opacity) — without overshoot.
     readonly property QtObject motion: QtObject {
-        readonly property int spatialFast: root.reducedMotion ? 0 : 350
-        readonly property int spatialDefault: root.reducedMotion ? 0 : 500
-        readonly property int spatialSlow: root.reducedMotion ? 0 : 650
-        readonly property int effectsFast: 150
-        readonly property int effectsDefault: 200
-        readonly property int effectsSlow: 300
+        readonly property int spatialFast: root.reducedMotion ? 0 : 220
+        readonly property int spatialDefault: root.reducedMotion ? 0 : 300
+        readonly property int spatialSlow: root.reducedMotion ? 0 : 420
+        readonly property int effectsFast: 100
+        readonly property int effectsDefault: 150
+        readonly property int effectsSlow: 240
         readonly property real overshoot: 1.25
 
         readonly property var emphasized: [0.2, 0.0, 0.0, 1.0, 1.0, 1.0]

@@ -293,6 +293,7 @@ Item {
                         wavelength: 30
                         value: root.progress
                         wavy: Player.playing
+                        animateWhenInactive: true
                         interactive: true
                         onCommitted: v => Player.seek(v)
                     }
@@ -399,6 +400,7 @@ Item {
             wavelength: 24
             value: root.progress
             wavy: Player.playing
+            animateWhenInactive: true
             interactive: true
             onCommitted: v => Player.seek(v)
         }

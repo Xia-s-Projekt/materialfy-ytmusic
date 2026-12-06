@@ -35,14 +35,16 @@ impl PlaylistId {
         format!("spotify:playlist:{}", self.0)
     }
 
-    /// From an id, a `spotify:playlist:<id>` URI or a `https://open.spotify.com/playlist/<id>?…` link.
+    /// From an id, a `ytmusic:playlist:<id>` / `spotify:playlist:<id>` URI or a link.
+    /// Strips leading YouTube `VL` browse prefix so bridge and service keys always match.
     pub fn from_uri_or_id(text: &str) -> Self {
         let text = text.trim();
-        if let Some((_, rest)) = text.split_once("/playlist/") {
-            let id = rest.split(['?', '#', '/']).next().unwrap_or(rest);
-            return Self(id.to_owned());
-        }
-        Self(text.rsplit(':').next().unwrap_or(text).to_owned())
+        let raw = if let Some((_, rest)) = text.split_once("/playlist/") {
+            rest.split(['?', '#', '/']).next().unwrap_or(rest)
+        } else {
+            text.rsplit(':').next().unwrap_or(text)
+        };
+        Self(raw.strip_prefix("VL").unwrap_or(raw).to_owned())
     }
 }
 

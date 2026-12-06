@@ -71,6 +71,24 @@ Item {
     }
     Elevation { target: bg; level: 2 }
 
+    // Swallow all pointer, tap, hover, and wheel events on the pill background/gaps
+    // so clicks and hovers never leak through to TapHandlers/HoverHandlers behind it.
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.AllButtons
+        hoverEnabled: true
+        preventStealing: true
+        onWheel: wheel => wheel.accepted = true
+    }
+    TapHandler {
+        acceptedButtons: Qt.AllButtons
+        gesturePolicy: TapHandler.ReleaseWithinBounds
+        grabPermissions: PointerHandler.CanTakeOverFromAnything
+    }
+    HoverHandler {
+        blocking: true
+    }
+
     RowLayout {
         anchors.fill: parent
         anchors.leftMargin: 12
@@ -147,6 +165,9 @@ Item {
                     id: coverBox
                     Layout.preferredWidth: 48
                     Layout.preferredHeight: 48
+                    scale: coverHover.hovered ? 1.03 : 1.0
+                    Behavior on scale { NumberAnimation { duration: Theme.motion.spatialFast; easing.type: Easing.OutBack } }
+                    HoverHandler { id: coverHover }
                     MorphImage {
                         id: miniCover
                         anchors.fill: parent
@@ -252,6 +273,7 @@ Item {
                             wavelength: 28
                             value: root.progress
                             wavy: Player.playing
+                            animateWhenInactive: true
                             interactive: true
                             onCommitted: v => Player.seek(v)
                         }
@@ -267,12 +289,16 @@ Item {
 
             TapHandler {
                 enabled: Player.hasTrack
+                gesturePolicy: TapHandler.ReleaseWithinBounds
+                grabPermissions: PointerHandler.CanTakeOverFromAnything
                 onTapped: root.openNowPlaying(coverBox.mapToItem(null, coverBox.width / 2, coverBox.height / 2))
             }
             TapHandler {
                 id: trackMenuTap
                 enabled: Player.hasTrack
                 acceptedButtons: Qt.RightButton
+                gesturePolicy: TapHandler.ReleaseWithinBounds
+                grabPermissions: PointerHandler.CanTakeOverFromAnything
                 onTapped: (point) => {
                     const p = trackMenuTap.parent.mapToItem(null, point.position.x, point.position.y)
                     Catalog.requestTrackMenu(Player.track, p.x, p.y)

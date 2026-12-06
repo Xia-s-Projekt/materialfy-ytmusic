@@ -164,8 +164,6 @@ pub mod qobject {
     impl cxx_qt::Initialize for Catalog {}
 }
 
-const NOT_SIGNED_IN: &str = "Sign in to your account";
-
 /// A page object and the number of its current load (a response from an old load is discarded).
 struct Entry<T: cxx::memory::UniquePtrTarget> {
     /// 0 - not loaded yet
@@ -533,10 +531,6 @@ impl qobject::Catalog {
         let again = entry.load != 0;
         entry.load = load;
         entry.stale = false;
-        if !signed_in() {
-            data.fail(&mf_i18n::t(NOT_SIGNED_IN));
-            return ptr;
-        }
         if again {
             data.as_mut().reload();
         }
@@ -616,10 +610,6 @@ impl qobject::Catalog {
         let generation = this.generation;
         if query.is_empty() {
             return self.clear();
-        }
-        if !signed_in() {
-            self.as_mut().set_state("error");
-            return self.search_changed();
         }
         self.as_mut().set_state("loading");
         self.as_mut().search_changed();
@@ -715,11 +705,10 @@ impl qobject::Catalog {
         let track = map_to_json(track);
         let uri = json_str(&track, "uri");
         let track_id = json_str(&track, "trackId");
-        let episode = track.get("isEpisode").and_then(Value::as_bool).unwrap_or(false);
         let url = if !uri.is_empty() {
             yt_api::util::open_spotify_url(&uri).unwrap_or_default()
         } else if !track_id.is_empty() {
-            format!("https://open.spotify.com/{}/{track_id}", if episode { "episode" } else { "track" })
+            format!("https://music.youtube.com/watch?v={track_id}")
         } else {
             String::new()
         };
@@ -730,7 +719,7 @@ impl qobject::Catalog {
         if artist_id.is_empty() {
             return QString::default();
         }
-        QString::from(format!("https://open.spotify.com/artist/{artist_id}").as_str())
+        QString::from(format!("https://music.youtube.com/channel/{artist_id}").as_str())
     }
 
     fn uri_url(&self, uri: &QString) -> QString {

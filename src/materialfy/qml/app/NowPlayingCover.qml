@@ -86,8 +86,6 @@ Item {
     }
     NumberAnimation {
         id: inAnim
-        property Item target
-        target: inAnim.target
         property: "opacity"
         to: 1
         duration: 220

@@ -243,14 +243,14 @@ Window {
     // At rest — a strip right at the edge above the bar (the cursor is "pushed" against the edge), on Mac — the notch; otherwise the island itself.
     // A mouse button held down (dragging the window toward the edge, selecting) — do not expand.
     property int _dwell: 0
-    readonly property int shrinkMs: 220
+    readonly property int shrinkMs: 160
     readonly property var growCurve: [0.38, 1.21, 0.22, 1.0, 1.0, 1.0]
     readonly property var shrinkCurve: [0.3, 0.0, 0.1, 1.0, 1.0, 1.0]
     property bool _inside: false
     on_InsideChanged: WindowShell.keyHook(root, _inside && mode !== "idle")
     Timer {
-        // expanded — more often: the cursor leaving is caught in ~40 ms, not 100
-        interval: root._open || root._peek || root._wings ? 40 : 100
+        // expanded — more often: the cursor leaving is caught in ~32 ms, not 100
+        interval: root._open || root._peek || root._wings ? 32 : 60
         repeat: true
         running: root.visible && root.forcedState === ""
         onTriggered: {
@@ -279,7 +279,7 @@ Window {
         }
     }
     // A short pause forgives a cursor that jumped out by a couple of pixels but does not keep the island open
-    Timer { id: leave; interval: 120; onTriggered: root._collapse() }
+    Timer { id: leave; interval: 80; onTriggered: root._collapse() }
 
     // Hover: on Mac — wings at the notch (panel — on click), otherwise — immediate expansion
     function _hover() {
@@ -380,15 +380,22 @@ Window {
         expVolume.show()
     }
 
-    // ---- Window mask: exactly the island's shape; the side at the screen edge is straight (rounding beyond the window edge is cut off) ----
-    readonly property string _maskKey: [Math.round(island.x), Math.round(island.y), Math.round(island.width), Math.round(island.height),
-        Math.round(island.radius), keysPopover.visible, mode === "idle", edge, width, height].join()
+    // ---- Window mask: updated on target state change (using max(current, target) while animating)
+    // and once animations settle — never on every animation frame (calling QWindow::setMask per frame
+    // triggers Wayland/X11 compositor round-trips and makes expand/collapse animations stutter). ----
+    readonly property bool _animatingSize: widthAnim.running || heightAnim.running
+    readonly property string _maskKey: [root.targetW, root.targetH, Math.round(island.radius),
+        keysPopover.visible, mode === "idle", edge, width, height, _animatingSize].join()
     on_MaskKeyChanged: Qt.callLater(_applyMask)
     function _applyMask() {
-        let x = island.x - (mac && mode !== "idle" ? ear : 0)
-        let y = island.y
-        let w = island.width + (mac && mode !== "idle" ? 2 * ear : 0)
-        let h = island.height
+        const useW = _animatingSize ? Math.max(island.width, root.targetW) : island.width
+        const useH = _animatingSize ? Math.max(island.height, root.targetH) : island.height
+        const useX = root.edge === "left" ? 0 : root.edge === "right" ? root.width - useW : Math.round((root.width - useW) / 2)
+        const useY = root.edge === "bottom" ? root.height - useH : root.vertical ? Math.round((root.height - useH) / 2) : 0
+        let x = useX - (mac && mode !== "idle" ? ear : 0)
+        let y = useY
+        let w = useW + (mac && mode !== "idle" ? 2 * ear : 0)
+        let h = useH
         let r = Math.round(island.radius)
         if (keysPopover.visible) {
             // with the hint — a rectangle around the island and it
@@ -448,7 +455,7 @@ Window {
                 enabled: root.motion
                 NumberAnimation {
                     id: widthAnim
-                    duration: widthMotion.targetValue < island.width ? root.shrinkMs : Theme.motion.spatialDefault
+                    duration: widthMotion.targetValue < island.width ? root.shrinkMs : Theme.motion.spatialFast
                     easing.type: Easing.BezierSpline
                     easing.bezierCurve: widthMotion.targetValue < island.width ? root.shrinkCurve : root.growCurve
                 }
@@ -458,7 +465,7 @@ Window {
                 enabled: root.motion
                 NumberAnimation {
                     id: heightAnim
-                    duration: heightMotion.targetValue < island.height ? root.shrinkMs : Theme.motion.spatialDefault
+                    duration: heightMotion.targetValue < island.height ? root.shrinkMs : Theme.motion.spatialFast
                     easing.type: Easing.BezierSpline
                     easing.bezierCurve: heightMotion.targetValue < island.height ? root.shrinkCurve : root.growCurve
                 }
@@ -943,6 +950,7 @@ Window {
                         wavelength: 24
                         value: progress.value
                         wavy: Player.playing && root.motion
+                        animateWhenInactive: true
                         interactive: true
                         activeColor: root.accent
                         stopColor: activeColor
@@ -1112,29 +1120,33 @@ Window {
         }
     }
 
-    // Level bars: real audio level (own playback) or smooth motion (another device)
+    // Level bars: smooth full-refresh-rate visualizer modulated by real audio level when available
     component Bars: Item {
         id: bars
         property var levels: [0.45, 0.8, 0.6, 0.35]
-        property var _history: []
         property real _peak: 0.05
+        property real _smoothLevel: 0
         property real _phase: 0
-        Connections {
-            target: Player
-            enabled: Player.playing && Player.isLocal === true
-            function onLevelChanged() {
-                const h = [Player.level].concat(bars._history).slice(0, 10)
-                bars._history = h
-                bars._peak = Math.max(0.05, bars._peak * 0.992, Player.level)
-                const gain = [0.85, 1, 0.9, 0.75]
-                bars.levels = gain.map((g, i) => Math.max(0.2, Math.min(1, (h[i * 3] ?? 0) / bars._peak * g)))
-            }
-        }
-        TickAnimation {
-            running: bars.visible && Player.playing && Player.isLocal !== true && root.motion
+        FrameAnimation {
+            running: bars.visible && root.visible && Player.playing && root.motion
             onTriggered: {
-                bars._phase += frameTime
-                bars.levels = [0, 1, 2, 3].map(i => 0.25 + 0.75 * Math.abs(Math.sin(bars._phase * (2.1 + i * 0.7) + i * 1.3)))
+                const dt = Math.min(0.05, Math.max(0.001, frameTime))
+                bars._phase += dt
+                const raw = Player.isLocal === true ? Player.level : 0
+                if (raw > 0.001) {
+                    bars._peak = Math.max(0.05, bars._peak * Math.pow(0.92, dt * 60), raw)
+                    const norm = Math.min(1, raw / bars._peak)
+                    bars._smoothLevel += (norm - bars._smoothLevel) * Math.min(1, dt * 18)
+                } else {
+                    bars._smoothLevel += (0 - bars._smoothLevel) * Math.min(1, dt * 8)
+                }
+                const env = bars._smoothLevel > 0.05 ? (0.45 + 0.55 * bars._smoothLevel) : 1.0
+                bars.levels = [
+                    0.22 + 0.78 * env * Math.abs(Math.sin(bars._phase * 3.1 + 0.2)),
+                    0.22 + 0.78 * env * Math.abs(Math.sin(bars._phase * 4.3 + 1.5)),
+                    0.22 + 0.78 * env * Math.abs(Math.sin(bars._phase * 3.7 + 2.8)),
+                    0.22 + 0.78 * env * Math.abs(Math.sin(bars._phase * 2.9 + 4.1))
+                ]
             }
         }
         Repeater {
@@ -1147,7 +1159,6 @@ Window {
                 height: Math.max(3, bars.height * bars.levels[index])
                 anchors.verticalCenter: parent.verticalCenter
                 color: root.accent
-                Behavior on height { enabled: root.motion; NumberAnimation { duration: 90; easing.type: Easing.OutQuad } }
             }
         }
     }

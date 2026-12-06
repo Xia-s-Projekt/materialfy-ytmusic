@@ -340,10 +340,10 @@ Window {
                             Qt.callLater(router._prewarm)   // before any return: works without a deep link too
                             const [name, id] = win.startPage.split(":")
                             if (!id) {
-                                reset(name)
+                                reset(name === "home" && Auth.state === "signedOut" ? "account" : name)
                                 return
                             }
-                            reset("home")
+                            reset(Auth.state === "signedOut" ? "account" : "home")
                             const open = () => {
                                 if (["ready", "error", "premiumRequired"].indexOf(Auth.playbackState) < 0)
                                     return
@@ -352,6 +352,19 @@ Window {
                             }
                             Auth.playbackChanged.connect(open)
                             open()
+                        }
+                    }
+                    Connections {
+                        target: Auth
+                        function onStateChanged() {
+                            if (Auth.state === "signedOut" && router.currentName === "home")
+                                router.reset("account")
+                            else if (Auth.state === "signedIn" && router.currentName === "account")
+                                router.reset("home")
+                        }
+                        function onSignedOut() {
+                            if (router.currentName !== "account" && router.currentName !== "settings")
+                                router.reset("account")
                         }
                     }
                     Connections {

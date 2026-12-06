@@ -1,10 +1,16 @@
-//! Lyrics via ytmusicapi get_lyrics + mf-lyrics fallbacks (LRCLIB etc.).
+//! Lyrics service: native `ANDROID_MUSIC` synced lyrics -> `mf_lyrics` synced fallback -> plain text.
+//! Fixes the 1000x double-division timestamp bug and adds a generation guard against rapid-skip races.
 
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::runtime::Handle;
-use tokio::sync::{broadcast, watch};
-use mf_lyrics::Line;
+use tokio::sync::watch;
+
+use md3_model::TrackItem;
+use mf_lyrics::{Line, LyricsFetcher, LyricsQuery, Word};
+use yt_api::YtClient;
+use yt_api::parsers::lyrics::ParsedLyrics;
 use yt_player::{PlayerEvent, PlayerHandle};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -16,13 +22,14 @@ pub enum LyricsStatus {
     NotFound,
     Error,
 }
+
 impl LyricsStatus {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Idle => "idle",
             Self::Loading => "loading",
             Self::Ok => "ok",
-            Self::NotFound => "notfound",
+            Self::NotFound => "not_found",
             Self::Error => "error",
         }
     }
@@ -38,148 +45,196 @@ pub struct LyricsSnapshot {
 }
 
 pub struct LyricsService {
-    _rt: Handle,
+    rt: Handle,
     player: PlayerHandle,
-    fetcher: mf_lyrics::LyricsFetcher,
-    api: Arc<yt_api::YtClient>,
+    fetcher: Arc<LyricsFetcher>,
+    api: Arc<YtClient>,
     snapshot: watch::Sender<LyricsSnapshot>,
-    _me: Weak<LyricsService>,
+    generation: Arc<AtomicU64>,
 }
 
 impl LyricsService {
-    pub fn new(rt: Handle, player: PlayerHandle, fetcher: mf_lyrics::LyricsFetcher, api: Arc<yt_api::YtClient>) -> Arc<Self> {
-        let mut events = player.subscribe().events;
+    pub fn new(
+        rt: Handle,
+        player: PlayerHandle,
+        fetcher: LyricsFetcher,
+        api: Arc<YtClient>,
+    ) -> Arc<Self> {
         let (snapshot, _) = watch::channel(LyricsSnapshot::default());
-        let service = Arc::new_cyclic(|me| Self {
-            _rt: rt.clone(),
+        let service = Arc::new(Self {
+            rt: rt.clone(),
             player: player.clone(),
-            fetcher: fetcher.clone(),
-            api: api.clone(),
-            snapshot: snapshot.clone(),
-            _me: me.clone(),
+            fetcher: Arc::new(fetcher),
+            api,
+            snapshot,
+            generation: Arc::new(AtomicU64::new(0)),
         });
-        let weak = Arc::downgrade(&service);
+        let s2 = service.clone();
+        let mut sub = player.subscribe();
         rt.spawn(async move {
             loop {
-                match events.recv().await {
+                match sub.events.recv().await {
                     Ok(PlayerEvent::TrackChanged) => {
-                        tokio::time::sleep(std::time::Duration::from_millis(350)).await;
-                        if let Some(s) = weak.upgrade() { s.load(); }
+                        if let Some(track) = sub.snapshot.borrow().track.clone() {
+                            s2.load(track);
+                        }
                     }
-                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                    Err(broadcast::error::RecvError::Closed) => return,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    _ => {}
                 }
             }
         });
         service
     }
 
-    fn load(&self) {
-        let track = self.player.snapshot().track;
-        let Some(track) = track else { return };
-        let track_id = track.track_id.clone();
-        let track = track.clone();
-        if track_id.is_empty() { return; }
-        // ytmusicapi get_lyrics goes through the Python bridge; for this build
-        // we reuse mf-lyrics sources (LRCLIB/NetEase/Musixmatch) which cover most tracks.
-        let _ = self.snapshot.send_replace(LyricsSnapshot { track_id: track_id.clone(), status: LyricsStatus::Loading, ..Default::default() });
-        let (snapshot, fetcher, api) = (self.snapshot.clone(), self.fetcher.clone(), self.api.clone());
-        self._rt.spawn(async move {
-            let mut lines: Vec<Line> = vec![];
-            let mut source = String::new();
-            let mut kind = "line".to_string();
-            // Primary: YouTube Music's own timed lyrics (LyricFind).
-            if let Ok(value) = api.get_lyrics(&track_id).await
-                && let Some((ylines, ysource)) = ytmusic_lines(&value, track.duration_ms as f64 / 1000.0)
-                && !ylines.is_empty()
-            {
-                lines = ylines;
-                source = ysource;
-                kind = "line".to_string();
-            }
-            if lines.is_empty() {
-                let query = mf_lyrics::LyricsQuery {
-                    track_id: track.track_id.clone(),
-                    title: track.title.clone(),
-                    artist: track.artists.clone(),
-                    album: track.album.clone(),
-                    duration: track.duration_ms as f64 / 1000.0,
-                };
-                let result = fetcher.fetch_cached(&query, None).await;
-                if result.ok {
-                    lines = result.lines.clone();
-                    source = result.source.clone();
-                    kind = result.kind.clone();
+    fn load(&self, track: TrackItem) {
+        if track.track_id.is_empty() {
+            return;
+        }
+        let req_gen = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let snapshot = self.snapshot.clone();
+        let generation = self.generation.clone();
+        let fetcher = self.fetcher.clone();
+        let api = self.api.clone();
+        let id = track.track_id.clone();
+
+        let _ = snapshot.send_replace(LyricsSnapshot {
+            track_id: id.clone(),
+            status: LyricsStatus::Loading,
+            ..Default::default()
+        });
+
+        self.rt.spawn(async move {
+            let mut plain_fallback: Option<String> = None;
+
+            // 1. Native InnerTube lyrics (ANDROID_MUSIC timed -> WEB_REMIX plain)
+            if let Ok(Some(parsed)) = api.get_lyrics_parsed(&id).await {
+                if generation.load(Ordering::SeqCst) != req_gen {
+                    return;
+                }
+                match parsed {
+                    ParsedLyrics::Timed(timed) => {
+                        let lines: Vec<Line> = timed
+                            .into_iter()
+                            .filter(|l| !l.text.trim().is_empty())
+                            .map(|l| {
+                                let start_s = l.start_ms as f64 / 1000.0;
+                                let end_s = (l.end_ms.max(l.start_ms + 500)) as f64 / 1000.0;
+                                Line::words(
+                                    start_s,
+                                    end_s,
+                                    vec![Word {
+                                        s: start_s,
+                                        e: end_s,
+                                        x: l.text,
+                                        p: None,
+                                    }],
+                                    false,
+                                )
+                            })
+                            .collect();
+                        if !lines.is_empty() {
+                            let _ = snapshot.send_replace(LyricsSnapshot {
+                                track_id: id,
+                                status: LyricsStatus::Ok,
+                                source: "YouTube Music".into(),
+                                kind: "line".into(),
+                                lines: Arc::new(lines),
+                            });
+                            return;
+                        }
+                    }
+                    ParsedLyrics::Plain(text) => {
+                        plain_fallback = Some(text);
+                    }
                 }
             }
-            let snap = if lines.is_empty() {
-                LyricsSnapshot { track_id, status: LyricsStatus::NotFound, ..Default::default() }
-            } else {
-                LyricsSnapshot { track_id, status: LyricsStatus::Ok, source, kind, lines: Arc::new(lines) }
+
+            // 2. Try mf-lyrics (NetEase/Musixmatch/LRCLIB) for real synced lyrics before plain fallback
+            let query = LyricsQuery {
+                track_id: id.clone(),
+                title: track.title.clone(),
+                artist: track.artists.clone(),
+                album: track.album.clone(),
+                duration: (track.duration_ms as f64 / 1000.0).max(0.0),
             };
-            let _ = snapshot.send_replace(snap);
+            let res = fetcher.fetch_cached(&query, None).await;
+            if !res.lines.is_empty() {
+                if generation.load(Ordering::SeqCst) != req_gen {
+                    return;
+                }
+                let _ = snapshot.send_replace(LyricsSnapshot {
+                    track_id: id,
+                    status: LyricsStatus::Ok,
+                    source: res.source,
+                    kind: res.kind,
+                    lines: Arc::new(res.lines),
+                });
+                return;
+            }
+
+            if generation.load(Ordering::SeqCst) != req_gen {
+                return;
+            }
+
+            // 3. Plain YouTube Music lyrics fallback
+            if let Some(plain) = plain_fallback {
+                let raw_lines: Vec<&str> = plain
+                    .lines()
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .collect();
+                if !raw_lines.is_empty() {
+                    let dur_s = (track.duration_ms as f64 / 1000.0).max(180.0);
+                    let step = dur_s / raw_lines.len() as f64;
+                    let lines: Vec<Line> = raw_lines
+                        .into_iter()
+                        .enumerate()
+                        .map(|(i, l)| {
+                            let s = i as f64 * step;
+                            let e = s + step;
+                            Line::words(
+                                s,
+                                e,
+                                vec![Word {
+                                    s,
+                                    e,
+                                    x: l.to_string(),
+                                    p: None,
+                                }],
+                                true,
+                            )
+                        })
+                        .collect();
+                    let _ = snapshot.send_replace(LyricsSnapshot {
+                        track_id: id,
+                        status: LyricsStatus::Ok,
+                        source: "YouTube Music".into(),
+                        kind: "plain".into(),
+                        lines: Arc::new(lines),
+                    });
+                    return;
+                }
+            }
+
+            let _ = snapshot.send_replace(LyricsSnapshot {
+                track_id: id,
+                status: LyricsStatus::NotFound,
+                ..Default::default()
+            });
         });
     }
 
-    pub fn retry(&self) { self.load(); }
-    pub fn snapshot(&self) -> LyricsSnapshot { self.snapshot.borrow().clone() }
-    pub fn watch(&self) -> watch::Receiver<LyricsSnapshot> { self.snapshot.subscribe() }
-}
-
-/// Map ytmusicapi lyrics (bridge `get_lyrics`) to display lines.
-///
-/// Timestamped: each line becomes a single-word line spanning [startTime,
-/// endTime] in seconds. Plain text: split into lines and spread evenly over
-/// the track's real duration (honest karaoke estimate, not synthesis).
-/// Returns (lines, source).
-fn ytmusic_lines(value: &serde_json::Value, duration_secs: f64) -> Option<(Vec<Line>, String)> {
-    let source = value.get("source").and_then(|s| s.as_str()).unwrap_or("");
-    // Timestamped form: {lines: [{text, startTime, endTime}], source, hasTimestamps}
-    if let Some(items) = value.get("lines").and_then(|l| l.as_array()) {
-        let mut lines = Vec::with_capacity(items.len());
-        for item in items {
-            let text = text_of(item.get("text"));
-            if text.trim().is_empty() { continue; }
-            let start = num(item.get("startTime"));
-            let end = num(item.get("endTime"));
-            lines.push(Line::words(
-                (start / 1000.0).round() / 1000.0,
-                (end / 1000.0).round() / 1000.0,
-                vec![mf_lyrics::Word { x: text.to_string(), s: start / 1000.0, e: end / 1000.0, p: None }],
-                false,
-            ));
-        }
-        if !lines.is_empty() {
-            return Some((lines, source.to_string()));
+    pub fn retry(&self) {
+        if let Some(track) = self.player.snapshot().track {
+            self.load(track);
         }
     }
-    // Plain text form: {lyrics: "line1\r\nline2..."}. Spread evenly.
-    let text = text_of(value.get("lyrics"));
-    if !text.trim().is_empty() {
-        let rows: Vec<String> = text.lines().map(|l| l.trim_end().to_string()).collect();
-        let rows: Vec<String> = rows.into_iter().filter(|l| !l.trim().is_empty()).collect();
-        if !rows.is_empty() {
-            let n = rows.len() as f64;
-            let duration = if duration_secs > 0.0 { duration_secs } else { n * 3.0 };
-            let lines = rows
-                .into_iter()
-                .enumerate()
-                .map(|(i, text)| {
-                    let t = i as f64 / n * duration;
-                    let e = (i + 1) as f64 / n * duration;
-                    Line::words(t, e, vec![mf_lyrics::Word { x: text, s: t, e, p: None }], false)
-                })
-                .collect();
-            return Some((lines, source.to_string()));
-        }
+
+    pub fn snapshot(&self) -> LyricsSnapshot {
+        self.snapshot.borrow().clone()
     }
-    None
-}
-
-fn text_of(v: Option<&serde_json::Value>) -> &str {
-    v.and_then(|x| x.as_str()).unwrap_or("")
-}
-
-fn num(v: Option<&serde_json::Value>) -> f64 {
-    v.and_then(|x| x.as_f64()).unwrap_or(0.0)
+    pub fn watch(&self) -> watch::Receiver<LyricsSnapshot> {
+        self.snapshot.subscribe()
+    }
 }

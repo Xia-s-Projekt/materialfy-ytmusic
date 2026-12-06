@@ -205,7 +205,20 @@ fn library_account_keys() {
 fn radio_home_search_keys() {
     assert_eq!(keys(&RadioSeed::default()), expected(&[&["uri", "label", "cover", "kind"]]));
     assert_eq!(keys(&RadioSeedGroup::default()), expected(&[&["key", "title", "items"]]));
-    assert_eq!(keys(&HomeShelf::default()), expected(&[&["key", "title", "kind", "items"]]));
+    assert_eq!(
+        keys(&HomeShelf::default()),
+        expected(&[&[
+            "key",
+            "title",
+            "kind",
+            "strapline",
+            "headerCover",
+            "browseId",
+            "browseParams",
+            "numItemsPerColumn",
+            "items"
+        ]])
+    );
     assert_eq!(
         keys(&SearchTotals::default()),
         expected(&[&["tracks", "albums", "artists", "playlists", "shows", "episodes"]])
@@ -216,6 +229,7 @@ fn radio_home_search_keys() {
         title: "Your liked songs".into(),
         kind: "tracks".into(),
         items: vec![serde_json::to_value(track()).unwrap()],
+        ..Default::default()
     };
     roundtrip(&shelf);
     let mut item = serde_json::Map::new();

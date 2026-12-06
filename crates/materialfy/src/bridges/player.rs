@@ -14,13 +14,13 @@ use cxx::UniquePtr;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QStringList, QVariant};
 use md3_model::{DeviceItem, PlayContext, QueueRow, TrackItem};
-use yt_player::{LocalPlayback, PlayerEvent, PlayerSnapshot, Repeat};
+use yt_player::{LocalPlayback, PlayerEvent, PlayerSnapshot, Repeat, VideoQuality};
 use mf_platform::{SettingKey, SettingValue};
 
 use super::{Delivery, forward_events, held, model_ptr, string_list, to_qmap, track_from_map, with_model};
 use crate::context::ctx;
 use crate::models::{DictListModel, ModelKind, to_row, to_rows};
-use crate::qt::{QVariantMap, json_to_qvariantmap};
+use crate::qt::{QVariantList, QVariantMap, json_to_qvariantmap};
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -29,6 +29,8 @@ pub mod qobject {
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qmap.h");
         type QMap_QString_QVariant = cxx_qt_lib::QMap<cxx_qt_lib::QMapPair_QString_QVariant>;
+        include!("cxx-qt-lib/qlist.h");
+        type QList_QVariant = cxx_qt_lib::QList<cxx_qt_lib::QVariant>;
         include!("cxx-qt-lib/qstringlist.h");
         type QStringList = cxx_qt_lib::QStringList;
     }
@@ -45,6 +47,10 @@ pub mod qobject {
         #[qproperty(QString, codec, READ, NOTIFY = track_changed)]
         #[qproperty(i32, direction, READ, NOTIFY = track_changed)]
         #[qproperty(QString, cover_file, cxx_name = "coverFile", READ, NOTIFY = cover_file_changed)]
+        #[qproperty(QString, video_url, cxx_name = "videoUrl", READ, NOTIFY = video_changed)]
+        #[qproperty(bool, has_video, cxx_name = "hasVideo", READ, NOTIFY = video_changed)]
+        #[qproperty(i32, video_quality, cxx_name = "videoQuality", READ, NOTIFY = video_changed)]
+        #[qproperty(QList_QVariant, video_qualities, cxx_name = "videoQualities", READ, NOTIFY = video_changed)]
         #[qproperty(bool, playing, READ, NOTIFY = state_changed)]
         #[qproperty(bool, buffering, READ, NOTIFY = state_changed)]
         /// the DJ is saying a line between tracks (local playback)
@@ -108,6 +114,9 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "coverFileChanged"]
         fn cover_file_changed(self: Pin<&mut Player>);
+        #[qsignal]
+        #[cxx_name = "videoChanged"]
+        fn video_changed(self: Pin<&mut Player>);
         #[qsignal]
         #[cxx_name = "errorChanged"]
         fn error_changed(self: Pin<&mut Player>);
@@ -205,6 +214,10 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "transferHere"]
         fn transfer_here(self: &Player);
+        /// Switch video resolution (height in px, or 0 for default <=720p).
+        #[qinvokable]
+        #[cxx_name = "setVideoQuality"]
+        fn set_video_quality(self: &Player, height: i32);
     }
 
     impl cxx_qt::Threading for Player {}
@@ -222,6 +235,11 @@ pub struct PlayerRust {
     codec: QString,
     direction: i32,
     cover_file: QString,
+    video_url: QString,
+    has_video: bool,
+    video_quality: i32,
+    video_qualities: QVariantList,
+    video_qualities_raw: Vec<VideoQuality>,
     playing: bool,
     buffering: bool,
     narrating: bool,
@@ -285,6 +303,11 @@ impl Default for PlayerRust {
             codec: QString::default(),
             direction: 1,
             cover_file: QString::default(),
+            video_url: QString::default(),
+            has_video: false,
+            video_quality: 0,
+            video_qualities: QVariantList::default(),
+            video_qualities_raw: Vec::new(),
             playing: false,
             buffering: false,
             narrating: false,
@@ -642,6 +665,10 @@ impl qobject::Player {
         ctx().services.player.transfer_here();
     }
 
+    fn set_video_quality(&self, height: i32) {
+        ctx().services.player.set_video_quality(height);
+    }
+
     // --- player snapshot -> properties ---------------------------------------
 
     fn on_event(mut self: Pin<&mut Self>, delivery: Delivery<PlayerEvent>) {
@@ -664,6 +691,7 @@ impl qobject::Player {
             Delivery::Event(PlayerEvent::VolumeChanged) => self.as_mut().sync_volume(&snapshot),
             Delivery::Event(PlayerEvent::ModeChanged) => self.as_mut().sync_mode(&snapshot),
             Delivery::Event(PlayerEvent::CoverFileChanged) => self.as_mut().sync_cover(&snapshot),
+            Delivery::Event(PlayerEvent::VideoChanged) => self.as_mut().sync_video(&snapshot),
             Delivery::Event(PlayerEvent::ErrorChanged) => self.as_mut().sync_error(&snapshot),
             _ => {
                 let force_track = matches!(delivery, Delivery::Event(PlayerEvent::TrackChanged));
@@ -684,6 +712,7 @@ impl qobject::Player {
         self.as_mut().sync_queue_sections(s);
         self.as_mut().sync_device(s);
         self.as_mut().sync_cover(s);
+        self.as_mut().sync_video(s);
         self.as_mut().sync_error(s);
         self.as_mut().sync_level(s);
     }
@@ -866,6 +895,34 @@ impl qobject::Player {
         if self.cover_file != cover_file {
             self.as_mut().rust_mut().cover_file = cover_file;
             self.as_mut().cover_file_changed();
+        }
+    }
+
+    fn sync_video(mut self: Pin<&mut Self>, s: &PlayerSnapshot) {
+        let video_url = QString::from(s.video_url.as_str());
+        let has_video = s.has_video();
+        let qualities_changed = self.video_qualities_raw != s.video_qualities;
+        if self.video_url != video_url
+            || self.has_video != has_video
+            || self.video_quality != s.video_quality
+            || qualities_changed
+        {
+            let mut this = self.as_mut().rust_mut();
+            this.video_url = video_url;
+            this.has_video = has_video;
+            this.video_quality = s.video_quality;
+            if qualities_changed {
+                let mut list = QVariantList::default();
+                for q in &s.video_qualities {
+                    let mut map = QVariantMap::default();
+                    map.insert(QString::from("height"), QVariant::from(&q.height));
+                    map.insert(QString::from("label"), QVariant::from(&QString::from(q.label.as_str())));
+                    list.append(QVariant::from(&map));
+                }
+                this.video_qualities = list;
+                this.video_qualities_raw = s.video_qualities.clone();
+            }
+            self.as_mut().video_changed();
         }
     }
 

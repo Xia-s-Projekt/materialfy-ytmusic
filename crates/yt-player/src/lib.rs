@@ -100,11 +100,21 @@ pub struct PlayerConfig {
     pub http: reqwest::Client,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct VideoQuality {
+    pub height: i32,
+    pub label: String,
+    pub url: String,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct PlayerSnapshot {
     pub track: Option<TrackItem>,
     pub codec: String,
     pub cover_file: String,
+    pub video_url: String,
+    pub video_quality: i32,
+    pub video_qualities: Vec<VideoQuality>,
     pub playing: bool,
     pub buffering: bool,
     pub narrating: bool,
@@ -148,6 +158,9 @@ impl PlayerSnapshot {
     pub fn is_episode(&self) -> bool {
         false
     }
+    pub fn has_video(&self) -> bool {
+        !self.video_url.is_empty()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -177,6 +190,7 @@ pub enum PlayerEvent {
     ModeChanged,
     QueueChanged,
     CoverFileChanged,
+    VideoChanged,
     ErrorChanged,
     LevelChanged,
     DeviceChanged,

@@ -160,7 +160,7 @@ impl Default for AuthRust {
     fn default() -> Self {
         let snapshot = AuthSnapshot::default();
         Self {
-            state: QString::from(snapshot.state.as_str()),
+            state: QString::from("signedOut"),
             error_text: QString::default(),
             error_code: QString::default(),
             auth_url: QString::default(),
@@ -249,6 +249,7 @@ impl qobject::Auth {
         if prev.state != next.state {
             let qml_state = match next.state {
                 yt_services::AuthState::Idle => "signedOut",
+                yt_services::AuthState::AwaitingBrowser => "awaitingBrowser",
                 yt_services::AuthState::Waiting => "checking",
                 yt_services::AuthState::Ready => "signedIn",
                 yt_services::AuthState::Failed => "error",

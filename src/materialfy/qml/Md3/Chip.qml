@@ -22,6 +22,8 @@ Item {
     property real cornerRadius: area.pressed ? 4 : 8
     Behavior on cornerRadius { NumberAnimation { duration: Theme.motion.spatialFast; easing.type: Easing.OutBack } }
     Behavior on implicitWidth { NumberAnimation { duration: Theme.motion.spatialFast; easing.type: Easing.OutCubic } }
+    scale: area.pressed && !Theme.reducedMotion && !Theme.lowPower ? 0.95 : 1.0
+    Behavior on scale { enabled: !Theme.reducedMotion && !Theme.lowPower; NumberAnimation { duration: Theme.motion.spatialFast; easing.type: Easing.OutBack } }
 
     Rectangle {
         anchors.fill: parent

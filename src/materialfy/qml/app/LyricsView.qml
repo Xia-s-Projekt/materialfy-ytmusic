@@ -103,6 +103,30 @@ Item {
     readonly property url fillShader: Qt.resolvedUrl("shaders/wordfill.frag.qsb")
 
     property real pos: 0
+    property int offsetMs: 0
+    property var _trackOffsets: ({})
+    function _loadTrackOffset() {
+        const id = Player.trackId
+        offsetMs = (id !== "" && _trackOffsets[id] !== undefined) ? _trackOffsets[id] : 0
+    }
+    function adjustOffset(deltaMs) {
+        offsetMs = Math.max(-120000, Math.min(120000, offsetMs + deltaMs))
+        if (Player.trackId !== "")
+            _trackOffsets[Player.trackId] = offsetMs
+        tick()
+    }
+    function resetOffset() {
+        if (offsetMs === 0)
+            return
+        offsetMs = 0
+        if (Player.trackId !== "")
+            _trackOffsets[Player.trackId] = 0
+        tick()
+    }
+    function formatOffset(ms) {
+        const sec = ms / 1000
+        return (sec > 0 ? "+" : "") + sec.toFixed(2) + "s"
+    }
     property int activeIndex: -1
     // Forces a re-layout of the words: the preview sets its lines before the delegates exist,
     // and the layout binding cannot see their implicit widths until something wakes it.
@@ -279,6 +303,7 @@ Item {
             root.tick()
         }
         function onStateChanged() { if (!root.previewMode) root.resyncPlayback() }
+        function onTrackChanged() { if (!root.previewMode) { root._loadTrackOffset(); root.tick() } }
     }
 
     Connections {
@@ -305,7 +330,7 @@ Item {
             pos = root.previewPos
         } else {
             tickClock()
-            pos = playerPos() + Settings.lyricsSyncMs / 1000
+            pos = playerPos() + (Settings.lyricsSyncMs + root.offsetMs) / 1000
         }
         const L = lines
 
@@ -357,7 +382,7 @@ Item {
 
     function seekTo(t) {
         // lines are shown with a sync offset — we seek to where the line actually sounds
-        const at = Math.max(0, t + 0.02 - Settings.lyricsSyncMs / 1000)
+        const at = Math.max(0, t + 0.02 - (Settings.lyricsSyncMs + root.offsetMs) / 1000)
         const now = Date.now()
         _seekTarget = at
         _seekStartMs = now
@@ -510,6 +535,103 @@ Item {
         opacity: !root.previewMode && !root.following && root.lines.length > 0 && !root.stale ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Theme.motion.effectsFast } }
         onClicked: root.resumeFollowing()
+    }
+
+    // Minimal M3 per-track lyrics timing offset bar (visible only for synced lyrics)
+    Rectangle {
+        visible: !root.previewMode && !root.stale && root.lines.length > 0
+        anchors.left: parent.left
+        anchors.bottom: parent.bottom
+        anchors.margins: 4
+        z: 3
+        implicitWidth: offsetRow.implicitWidth + 8
+        implicitHeight: 28
+        radius: Theme.shape.full
+        color: Theme.surfaceContainerHigh
+        opacity: offsetHover.hovered || root.offsetMs !== 0 ? 0.96 : 0.65
+        Behavior on opacity { NumberAnimation { duration: Theme.motion.effectsFast } }
+
+        HoverHandler { id: offsetHover }
+
+        Timer {
+            id: offsetRepeat
+            property int dir: 0
+            property int ticks: 0
+            property bool didRepeat: false
+            interval: ticks === 0 ? 320 : 90
+            repeat: true
+            onTriggered: {
+                didRepeat = true
+                ticks++
+                const step = ticks >= 4 ? 1000 : 250
+                root.adjustOffset(dir * step)
+            }
+            function startDir(d) { dir = d; ticks = 0; didRepeat = false; restart() }
+            function stopDir() { stop(); dir = 0; ticks = 0 }
+        }
+
+        Row {
+            id: offsetRow
+            anchors.centerIn: parent
+            spacing: 2
+
+            Item {
+                width: 44; height: 24
+                Label {
+                    anchors.centerIn: parent
+                    text: "-0.25s"
+                    type: "labelSmall"
+                    color: Theme.fgSurfaceVariant
+                }
+                StateLayer {
+                    anchors.fill: parent
+                    radius: Theme.shape.full
+                    onPressed: offsetRepeat.startDir(-1)
+                    onReleased: offsetRepeat.stopDir()
+                    onCanceled: offsetRepeat.stopDir()
+                    onClicked: mouse => {
+                        if (!offsetRepeat.didRepeat)
+                            root.adjustOffset((mouse.modifiers & Qt.ShiftModifier) ? -2000 : -250)
+                    }
+                }
+            }
+            Item {
+                width: 58; height: 24
+                Label {
+                    anchors.centerIn: parent
+                    text: root.formatOffset(root.offsetMs)
+                    type: "labelSmall"
+                    weight: root.offsetMs === 0 ? 500 : 600
+                    color: root.offsetMs === 0 ? Theme.fgSurfaceVariant : Theme.primary
+                }
+                StateLayer {
+                    anchors.fill: parent
+                    radius: Theme.shape.full
+                    enabled: root.offsetMs !== 0
+                    onClicked: root.resetOffset()
+                }
+            }
+            Item {
+                width: 44; height: 24
+                Label {
+                    anchors.centerIn: parent
+                    text: "+0.25s"
+                    type: "labelSmall"
+                    color: Theme.fgSurfaceVariant
+                }
+                StateLayer {
+                    anchors.fill: parent
+                    radius: Theme.shape.full
+                    onPressed: offsetRepeat.startDir(1)
+                    onReleased: offsetRepeat.stopDir()
+                    onCanceled: offsetRepeat.stopDir()
+                    onClicked: mouse => {
+                        if (!offsetRepeat.didRepeat)
+                            root.adjustOffset((mouse.modifiers & Qt.ShiftModifier) ? 2000 : 250)
+                    }
+                }
+            }
+        }
     }
 
     Label {

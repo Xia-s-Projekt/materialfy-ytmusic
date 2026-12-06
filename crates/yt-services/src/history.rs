@@ -63,10 +63,21 @@ impl HistoryService {
 
     fn spawn_listeners(&self) {
         let mut player = self.player.subscribe().events;
+        let player_handle = self.player.clone();
         let me = self.me.clone();
         self.rt.spawn(async move {
             loop {
                 match player.recv().await {
+                    Ok(PlayerEvent::TrackChanged) => {
+                        if let Some(service) = me.upgrade() {
+                            let snap = player_handle.snapshot();
+                            if let Some(track) = snap.track {
+                                if !track.track_id.is_empty() && !track.title.trim().is_empty() {
+                                    service.note_played(track, snap.context, 0.0);
+                                }
+                            }
+                        }
+                    }
                     Ok(PlayerEvent::TrackEnded(ended)) => {
                         if let Some(service) = me.upgrade() {
                             if ended.local { service.note_played(ended.track, ended.context, ended.played); }
@@ -89,7 +100,8 @@ impl HistoryService {
     }
 
     fn note_played(&self, track: TrackItem, context: PlayContext, _played: f64) {
-        if track.track_id.is_empty() { return; }
+        if track.track_id.is_empty() || track.title.trim().is_empty() { return; }
+        if track.title.trim() == track.track_id.trim() && track.artists.trim().is_empty() { return; }
         let record = PlayRecord {
             track,
             context: if context.kind.is_empty() { PlayContext::new(contexts::TRACKS) } else { context },

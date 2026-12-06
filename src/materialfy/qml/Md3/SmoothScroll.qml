@@ -10,7 +10,7 @@ Item {
 
     required property Flickable flickable
     property real wheelStep: 150          // px per wheel click
-    property real smoothing: 14           // 1/s: higher — faster catch-up
+    property real smoothing: 20           // 1/s: higher — faster catch-up
     property real maxBoost: 2             // fast wheel spinning boosts the step up to wheelStep x maxBoost
     property real _recent: 0              // "clicks" in the last ~0.25 s (with decay)
     property real _lastWheel: 0

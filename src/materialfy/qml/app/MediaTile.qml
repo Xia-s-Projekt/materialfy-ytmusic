@@ -51,7 +51,7 @@ Item {
                 fallbackArtist: root.coverArtist
                 fallbackTitle: root.coverTitle
                 shape: root.hovered ? root.hoverShape : root.shape
-                duration: 0
+                duration: Theme.reducedMotion || Theme.lowPower ? 0 : Theme.motion.spatialFast
             }
             // Placeholder, plate, pin and "Play" are created only when needed: there are hundreds of tiles on the shelves,
             // while coverless, plated or hovered ones are a handful

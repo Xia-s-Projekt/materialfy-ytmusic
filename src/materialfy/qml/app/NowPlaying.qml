@@ -17,8 +17,20 @@ Item {
     readonly property bool wantsLevels: ((visible && open) || (Window.window && Window.window.layoutMode === "mini"))
         && Settings.coverPulse && Player.playing && Player.isLocal === true && !Theme.quiet
     property point origin: Qt.point(width / 2, height - 60)
-    property string tab: "lyrics"          // lyrics | queue | "" ("" — center mode: no queue/lyrics)
+    property string tab: "queue"           // queue | lyrics | "" ("" — center mode: no queue/lyrics)
     readonly property bool coverOnly: root.tab === ""
+    property bool videoMode: false
+    property bool videoTheater: false
+    property bool videoFullscreen: false
+    property real _preMuteVolume: 0.7
+    readonly property bool hasVideo: Player.hasVideo === true
+    readonly property bool showingVideo: root.visible && root.open && root.videoMode && root.hasVideo
+    onShowingVideoChanged: {
+        if (!showingVideo) {
+            videoFullscreen = false
+            videoTheater = false
+        }
+    }
     // Background build of the tabs after the player opens: the first click has no cold build
     property bool _tabsWarmed: false
     Timer {
@@ -70,8 +82,10 @@ Item {
     function show(from) {
         if (from)
             origin = from
-        if (!open)
+        if (!open) {
             blob.jumpTo(_windowShapes[Math.floor(Math.random() * _windowShapes.length)])
+            tab = "queue"
+        }
         open = true
         sheetOpen = false
         forceActiveFocus()
@@ -79,13 +93,77 @@ Item {
             tabsWarmup.restart()
     }
     function hide() {
+        videoFullscreen = false
+        videoTheater = false
         open = false
     }
 
     visible: reveal > 0
     opacity: Theme.reducedMotion ? reveal : 1
     focus: open
-    Keys.onEscapePressed: compact && sheetOpen ? sheetOpen = false : hide()
+    Keys.onEscapePressed: videoFullscreen ? videoFullscreen = false : videoTheater ? videoTheater = false : compact && sheetOpen ? sheetOpen = false : hide()
+    Keys.onPressed: e => {
+        if (!root.open || !Player.hasTrack)
+            return
+        const noMod = (e.modifiers & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)) === 0
+        const shiftOnly = (e.modifiers & Qt.ShiftModifier) !== 0 && noMod
+        if (noMod && !(e.modifiers & Qt.ShiftModifier)) {
+            if (e.key === Qt.Key_T && root.showingVideo) {
+                root.videoFullscreen = false
+                root.videoTheater = !root.videoTheater
+                e.accepted = true
+            } else if (e.key === Qt.Key_F && root.showingVideo) {
+                root.videoFullscreen = !root.videoFullscreen
+                e.accepted = true
+            } else if (e.key === Qt.Key_K || e.key === Qt.Key_Space) {
+                Player.togglePlay()
+                e.accepted = true
+            } else if (e.key === Qt.Key_J) {
+                Player.seekRelative(-10000)
+                e.accepted = true
+            } else if (e.key === Qt.Key_L) {
+                Player.seekRelative(10000)
+                e.accepted = true
+            } else if (e.key === Qt.Key_Left) {
+                Player.seekRelative(-5000)
+                e.accepted = true
+            } else if (e.key === Qt.Key_Right) {
+                Player.seekRelative(5000)
+                e.accepted = true
+            } else if (e.key === Qt.Key_M) {
+                if (Player.volume > 0) {
+                    root._preMuteVolume = Player.volume
+                    Player.volume = 0
+                } else {
+                    Player.volume = root._preMuteVolume > 0 ? root._preMuteVolume : 0.7
+                }
+                e.accepted = true
+            } else if (e.key === Qt.Key_Up) {
+                Player.volume = Math.min(1, Player.volume + 0.05)
+                e.accepted = true
+            } else if (e.key === Qt.Key_Down) {
+                Player.volume = Math.max(0, Player.volume - 0.05)
+                e.accepted = true
+            } else if (e.key === Qt.Key_S && !Player.isEpisode && Player.source !== "radio") {
+                Player.shuffle = !Player.shuffle
+                e.accepted = true
+            } else if (e.key === Qt.Key_R && !Player.isEpisode) {
+                Player.cycleRepeat()
+                e.accepted = true
+            } else if (e.key >= Qt.Key_0 && e.key <= Qt.Key_9) {
+                Player.seek((e.key - Qt.Key_0) / 10.0)
+                e.accepted = true
+            }
+        } else if (shiftOnly) {
+            if (e.key === Qt.Key_N) {
+                Player.next()
+                e.accepted = true
+            } else if (e.key === Qt.Key_P) {
+                Player.previous()
+                e.accepted = true
+            }
+        }
+    }
 
     Behavior on reveal {
         NumberAnimation {
@@ -155,7 +233,40 @@ Item {
             blur: Settings.nowPlayingBlur
             flow: Settings.nowPlayingDrift
             followTheme: Settings.accentFromCover
-            running: root.visible && Player.playing
+            running: root.visible && Player.playing && !(root.showingVideo && videoStage.ready)
+        }
+        // Blurred live video background when Video mode is active and playing frames
+        Item {
+            id: videoBackdrop
+            anchors.fill: parent
+            clip: true
+            readonly property bool active: root.showingVideo && videoStage.ready && !Theme.lowPower
+            readonly property real coverW: Math.max(width, height * 16 / 9) * 1.12
+            readonly property real coverH: coverW * 9 / 16
+            opacity: active ? 1 : 0
+            visible: opacity > 0.001
+            Behavior on opacity { NumberAnimation { duration: Theme.motion.effectsDefault } }
+            ShaderEffectSource {
+                id: videoBgSource
+                anchors.centerIn: parent
+                width: videoBackdrop.coverW
+                height: videoBackdrop.coverH
+                sourceItem: videoBackdrop.active ? videoStage.videoItem : null
+                live: videoBackdrop.active
+                hideSource: false
+                smooth: true
+                visible: false
+            }
+            MultiEffect {
+                anchors.centerIn: parent
+                width: videoBackdrop.coverW
+                height: videoBackdrop.coverH
+                source: videoBgSource
+                blurEnabled: true
+                blur: 1.0
+                blurMax: 64
+                autoPaddingEnabled: false
+            }
         }
         Rectangle {
             anchors.fill: parent
@@ -163,8 +274,22 @@ Item {
             opacity: Theme.dark ? 0.62 : 0.55
         }
 
-        // Blocks clicks on the application under the player
-        MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: wheel => wheel.accepted = true }
+        // Blocks clicks, taps, hovers, and wheel events from reaching the app under Now Playing
+        MouseArea {
+            anchors.fill: parent
+            acceptedButtons: Qt.AllButtons
+            hoverEnabled: true
+            preventStealing: true
+            onWheel: wheel => wheel.accepted = true
+        }
+        TapHandler {
+            acceptedButtons: Qt.AllButtons
+            gesturePolicy: TapHandler.ReleaseWithinBounds
+            grabPermissions: PointerHandler.CanTakeOverFromAnything
+        }
+        HoverHandler {
+            blocking: true
+        }
 
         // Top bar: collapse + the queue/lyrics switch (above the right column)
         RowLayout {
@@ -178,17 +303,15 @@ Item {
             Item { Layout.fillWidth: true }
             DeviceButton { iconOnly: root.layoutCompact; usePanel: false }   // the right panel is under this screen
             ButtonGroup {
-                model: [{ icon: "title" }, { icon: "queue_music" }]
+                visible: root.layoutCompact
+                model: [{ text: I18n.t("Up next"), icon: "queue_music" }, { text: I18n.t("Lyrics"), icon: "title" }]
+                size: "xs"
                 autoSelect: false
-                currentIndex: root.layoutCompact && !root.sheetOpen ? -1 : root.tab === "lyrics" ? 0 : root.tab === "queue" ? 1 : -1
+                currentIndex: !root.sheetOpen ? -1 : root.tab === "queue" ? 0 : root.tab === "lyrics" ? 1 : -1
                 onActivated: i => {
-                    const next = i === 0 ? "lyrics" : "queue"
-                    if (root.layoutCompact && root.sheetOpen && root.tab === next) {
+                    const next = i === 0 ? "queue" : "lyrics"
+                    if (root.sheetOpen && root.tab === next) {
                         root.sheetOpen = false
-                    } else if (!root.layoutCompact && root.tab === next) {
-                        // Pressing the active tab again — center mode: only the player in the middle
-                        root.tab = ""
-                        root.sheetOpen = false  // otherwise after narrowing the window there is an empty screen
                     } else {
                         root.tab = next
                         root.sheetOpen = true
@@ -272,37 +395,112 @@ Item {
                     function onStateChanged() { if (!Player.playing) left.beat = 0 }
                 }
 
-                NowPlayingCover {
-                    id: bigCover
-                    // Everything else in the column takes ~360 px (in a narrow window ~310) — the cover takes the rest
-                    // the remote plate (if visible) also takes height
-                    // Center mode: the panel on the right is removed and the column is wider — the cover is allowed to grow in width;
-                    // the vertical budget is the same (lyrics and controls remain)
-                    // The size is interpolated by blend (0 — normal, 1 — center mode): window resizing is instant
+                ButtonGroup {
+                    id: mediaModeSwitch
+                    visible: root.hasVideo
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.bottomMargin: 4
+                    size: "xs"
+                    model: [
+                        { text: I18n.t("Song"), icon: "music_note" },
+                        { text: I18n.t("Video"), icon: "play_arrow" }
+                    ]
+                    currentIndex: root.videoMode ? 1 : 0
+                    onActivated: i => root.videoMode = (i === 1)
+                }
+
+                Item {
+                    id: stage
                     property real _max: root.coverOnly ? 520 : 440
                     Behavior on _max { NumberAnimation { duration: Theme.motion.spatialDefault; easing.type: Easing.BezierSpline; easing.bezierCurve: Theme.motion.emphasizedDecelerate } }
-                    readonly property real s: root.layoutCompact ? Math.max(96, Math.min(left.colWidth, body.height - 316 - npBanner.implicitHeight, 360))
-                                                           : Math.max(160, Math.min(left.colWidth, body.height - 360 - npBanner.implicitHeight, _max))
+                    readonly property real modeOffset: mediaModeSwitch.visible ? mediaModeSwitch.implicitHeight + 16 : 0
+                    readonly property real maxH: root.layoutCompact
+                        ? Math.max(96, Math.min(body.height - 316 - npBanner.implicitHeight - modeOffset, 360))
+                        : Math.max(160, Math.min(body.height - 360 - npBanner.implicitHeight - modeOffset, _max))
+                    readonly property real squareS: Math.min(left.colWidth, maxH)
+                    readonly property real videoW: Math.min(left.colWidth, maxH * 16 / 9)
+                    readonly property real videoH: Math.round(videoW * 9 / 16)
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredWidth: s
-                    Layout.preferredHeight: s
+                    Layout.preferredWidth: root.showingVideo ? videoW : squareS
+                    Layout.preferredHeight: root.showingVideo ? videoH : squareS
                     Layout.bottomMargin: root.layoutCompact ? 12 : 20
-                    source: Player.coverLarge !== "" ? Player.coverLarge : Player.cover
-                    restShape: "softSquare"
-                    direction: Player.direction
-                    pulse: Settings.coverPulse && Player.isLocal === true ? left.beat : 0
-                    spinning: Settings.coverSpin && Player.playing && root.open && Player.isLocal === true
-                    DeviceBadge {
+
+                    NowPlayingCover {
+                        id: bigCover
+                        anchors.centerIn: parent
+                        width: root.showingVideo ? Math.min(parent.width, parent.height) : parent.width
+                        height: width
+                        opacity: root.showingVideo && videoStage.ready ? 0 : 1
+                        Behavior on opacity { NumberAnimation { duration: Theme.motion.effectsDefault } }
+                        source: Player.coverLarge !== "" ? Player.coverLarge : Player.cover
+                        restShape: "softSquare"
+                        direction: Player.direction
+                        pulse: Settings.coverPulse && Player.isLocal === true && !root.showingVideo ? left.beat : 0
+                        spinning: Settings.coverSpin && Player.playing && root.open && Player.isLocal === true && !root.showingVideo
+                        DeviceBadge {
+                            anchors.right: parent.right
+                            anchors.bottom: parent.bottom
+                            anchors.margins: parent.width * 0.06
+                            size: 34
+                            ringColor: Theme.surface
+                        }
+                        DjBadge {
+                            anchors.left: parent.left
+                            anchors.top: parent.top
+                            anchors.margins: parent.width * 0.06
+                        }
+                    }
+
+                    NowPlayingVideo {
+                        id: videoStage
+                        anchors.fill: parent
+                        active: root.showingVideo
+                        radius: Theme.shape.extraLarge
+                        visible: root.showingVideo
+                        opacity: ready ? 1 : 0
+                        Behavior on opacity { NumberAnimation { duration: Theme.motion.effectsDefault } }
+                    }
+
+                    HoverHandler { id: stageHover }
+
+                    Row {
+                        id: videoControls
+                        readonly property bool shown: root.showingVideo && videoStage.ready && !root.videoFullscreen && !root.videoTheater && stageHover.hovered
                         anchors.right: parent.right
                         anchors.bottom: parent.bottom
-                        anchors.margins: parent.width * 0.06
-                        size: 34
-                        ringColor: Theme.surface
-                    }
-                    DjBadge {
-                        anchors.left: parent.left
-                        anchors.top: parent.top
-                        anchors.margins: parent.width * 0.06
+                        anchors.margins: 10
+                        z: 2
+                        spacing: 6
+                        opacity: shown ? 0.94 : 0
+                        scale: shown ? 1 : 0.92
+                        visible: opacity > 0.01
+                        Behavior on opacity { NumberAnimation { duration: Theme.motion.effectsFast } }
+                        Behavior on scale { NumberAnimation { duration: Theme.motion.spatialFast; easing.type: Easing.OutBack } }
+                        transform: Translate {
+                            y: videoControls.shown ? 0 : 4
+                            Behavior on y { NumberAnimation { duration: Theme.motion.spatialFast; easing.type: Easing.OutBack } }
+                        }
+
+                        IconButton {
+                            id: stageQualityBtn
+                            visible: (Player.videoQualities ?? []).length > 0
+                            icon: "tune"
+                            style: "tonal"
+                            size: "s"
+                            onClicked: root._openQualityMenu(stageQualityBtn)
+                        }
+                        IconButton {
+                            icon: "expand_content"
+                            style: "tonal"
+                            size: "s"
+                            onClicked: root.videoTheater = true
+                        }
+                        IconButton {
+                            icon: "open_in_full"
+                            style: "tonal"
+                            size: "s"
+                            onClicked: root.videoFullscreen = true
+                        }
                     }
                 }
 
@@ -332,7 +530,7 @@ Item {
                     target: left
                     property: "infoIn"
                     to: 1
-                    duration: 520
+                    duration: Theme.motion.spatialSlow
                     easing.type: Easing.BezierSpline
                     easing.bezierCurve: Theme.motion.emphasizedDecelerate
                 }
@@ -538,9 +736,8 @@ Item {
             }
 
             // ---- Queue / lyrics column (on the right) ----
-            // Tab change — shared axis X (order as in the switch: lyrics on the left, queue on the right):
-            // the outgoing one slides its own way and fades, the new one slides in from the other side.
-            Item {
+            // Clean YouTube Music-style split pane: Up Next / Lyrics tab switcher above the content.
+            ColumnLayout {
                 // Center mode: the panel fades and shrinks, the space goes to the player column
                 opacity: root.coverOnly ? 0 : 1
                 Behavior on opacity { NumberAnimation { duration: Theme.motion.effectsDefault } }
@@ -553,54 +750,271 @@ Item {
                 x: root.layoutCompact ? 0 : left._normalX + left._normalW + 48
                 width: root.layoutCompact ? parent.width
                     : Math.max(0, parent.width - x - Math.max(16, root.width * 0.06))
+                spacing: 12
 
-                component TabShift: NumberAnimation {
-                    duration: 460
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: Theme.motion.emphasizedDecelerate
+                ButtonGroup {
+                    visible: !root.layoutCompact
+                    Layout.alignment: Qt.AlignHCenter
+                    size: "s"
+                    model: [
+                        { text: I18n.t("Up next"), icon: "queue_music" },
+                        { text: I18n.t("Lyrics"), icon: "title" }
+                    ]
+                    currentIndex: root.tab === "lyrics" ? 1 : 0
+                    onActivated: i => root.tab = i === 0 ? "queue" : "lyrics"
                 }
 
                 Item {
-                    id: queueTab
-                    property real shown: root.tab === "queue" ? 1 : 0
-                    Behavior on shown { TabShift {} }
-                    anchors.fill: parent
-                    visible: shown > 0.001
-                    opacity: Math.pow(shown, 1.6)
-                    transform: Translate { x: (1 - queueTab.shown) * 80 }
-                    // while sliding out the queue rows have nothing to recompute: we disable interactivity,
-                    // so hover morphs and the StateLayer do not invalidate animation frames
-                    enabled: shown > 0.99
-                    // The queue is built asynchronously: a cold build on click caused a freeze
-                    Loader {
-                        anchors.fill: parent
-                        asynchronous: true
-                        active: queueTab.shown > 0.001 || root._tabsWarmed
-                        sourceComponent: QueueView { anchors.fill: parent; compact: true }
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+
+                    component TabShift: NumberAnimation {
+                        duration: Theme.motion.spatialDefault
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.motion.emphasizedDecelerate
                     }
-                }
 
-                // Lyrics are built asynchronously: a cold build on click caused a freeze
-                Item {
-                    id: lyricsTab
-                    property real shown: root.tab === "lyrics" ? 1 : 0
-                    Behavior on shown { TabShift {} }
-                    anchors.fill: parent
-                    visible: shown > 0.001 && root.visible
-                    opacity: Math.pow(shown, 1.6)
-                    transform: Translate { x: -(1 - lyricsTab.shown) * 80 }
-                    enabled: shown > 0.99
-                    Loader {
+                    Item {
+                        id: queueTab
+                        property real shown: root.tab === "queue" ? 1 : 0
+                        Behavior on shown { TabShift {} }
                         anchors.fill: parent
-                        asynchronous: true
-                        active: lyricsTab.shown > 0.001 || root._tabsWarmed
-                        sourceComponent: LyricsView {
+                        visible: shown > 0.001
+                        opacity: Math.pow(shown, 1.6)
+                        transform: Translate { x: -(1 - queueTab.shown) * 80 }
+                        // while sliding out the queue rows have nothing to recompute: we disable interactivity,
+                        // so hover morphs and the StateLayer do not invalidate animation frames
+                        enabled: root.tab === "queue" && shown > 0.99
+                        // The queue is built asynchronously: a cold build on click caused a freeze
+                        Loader {
                             anchors.fill: parent
-                            baseFontSize: Math.max(26, Math.min(40, root.width / 36))
+                            asynchronous: true
+                            active: queueTab.shown > 0.001 || root._tabsWarmed
+                            sourceComponent: QueueView { anchors.fill: parent; compact: true }
+                        }
+                    }
+
+                    // Lyrics are built asynchronously: a cold build on click caused a freeze
+                    Item {
+                        id: lyricsTab
+                        property real shown: root.tab === "lyrics" ? 1 : 0
+                        Behavior on shown { TabShift {} }
+                        anchors.fill: parent
+                        visible: shown > 0.001 && root.visible
+                        opacity: Math.pow(shown, 1.6)
+                        transform: Translate { x: (1 - lyricsTab.shown) * 80 }
+                        enabled: root.tab === "lyrics" && shown > 0.99
+                        Loader {
+                            anchors.fill: parent
+                            asynchronous: true
+                            active: lyricsTab.shown > 0.001 || root._tabsWarmed
+                            sourceComponent: LyricsView {
+                                anchors.fill: parent
+                                baseFontSize: Math.max(26, Math.min(40, root.width / 36))
+                            }
                         }
                     }
                 }
             }
         }
+        // Theater mode overlay: large 16:9 cinema stage + compact bottom transport bar
+        Item {
+            id: theaterHost
+            anchors.fill: parent
+            z: 30
+            opacity: root.videoTheater && !root.videoFullscreen ? 1 : 0
+            visible: opacity > 0.001
+            enabled: root.videoTheater && !root.videoFullscreen
+            Behavior on opacity { NumberAnimation { duration: Theme.motion.effectsDefault } }
+
+            Item {
+                id: theaterVideoSlot
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: theaterBar.top
+                anchors.margins: 20
+                anchors.bottomMargin: 12
+            }
+
+            Rectangle {
+                id: theaterBar
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: 16
+                height: 72
+                radius: height / 2
+                color: Theme.surfaceContainerHighest
+                transform: Translate {
+                    y: root.videoTheater && !root.videoFullscreen ? 0 : 28
+                    Behavior on y { NumberAnimation { duration: Theme.motion.spatialDefault; easing.type: Easing.OutBack } }
+                }
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 16
+                    anchors.rightMargin: 16
+                    spacing: 8
+
+                    IconButton { icon: "skip_previous"; iconColor: Theme.fgSurface; onClicked: Player.previous() }
+                    PlayButton {
+                        size: 48
+                        playing: Player.playing
+                        loading: Player.buffering
+                        spin: Player.isLocal === true
+                        onClicked: Player.togglePlay()
+                    }
+                    IconButton { icon: "skip_next"; iconColor: Theme.fgSurface; onClicked: Player.next() }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 8
+                        Layout.rightMargin: 8
+                        spacing: 2
+
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Label {
+                                Layout.fillWidth: true
+                                text: Player.title + (Player.artist !== "" ? " — " + Player.artist : "")
+                                type: "titleSmall"
+                            }
+                            Label {
+                                text: root._time(theaterSeek.dragging ? theaterSeek.dragValue * Player.durationMs : Player.positionMs)
+                                      + " / " + root._time(Player.durationMs)
+                                type: "labelSmall"
+                                color: Theme.fgSurfaceVariant
+                            }
+                        }
+                        WavyProgress {
+                            id: theaterSeek
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 14
+                            thickness: 3
+                            amplitude: 2
+                            wavelength: 28
+                            value: left.progress
+                            wavy: Player.playing
+                            interactive: true
+                            onCommitted: v => Player.seek(v)
+                        }
+                    }
+
+                    IconButton {
+                        id: theaterQualityBtn
+                        visible: (Player.videoQualities ?? []).length > 0
+                        icon: "tune"
+                        onClicked: root._openQualityMenu(theaterQualityBtn)
+                    }
+                    IconButton {
+                        icon: "open_in_full"
+                        onClicked: root.videoFullscreen = true
+                    }
+                    IconButton {
+                        icon: "keyboard_arrow_down"
+                        rotation: 180
+                        style: "tonal"
+                        onClicked: root.videoTheater = false
+                    }
+                }
+            }
+        }
+
+        // Fullscreen video overlay (reparents videoStage in-place without interrupting playback)
+        Item {
+            id: fullscreenHost
+            anchors.fill: parent
+            z: 50
+            visible: root.videoFullscreen
+
+            Rectangle {
+                anchors.fill: parent
+                color: "#000000"
+            }
+
+            Item {
+                id: fullscreenVideoSlot
+                anchors.fill: parent
+            }
+
+            HoverHandler { id: fsHover }
+
+            IconButton {
+                anchors.top: parent.top
+                anchors.right: parent.right
+                anchors.margins: 20
+                z: 2
+                icon: "collapse_content"
+                style: "tonal"
+                size: "m"
+                opacity: fsHover.hovered ? 0.92 : 0
+                scale: fsHover.hovered ? 1 : 0.92
+                visible: opacity > 0.01
+                Behavior on opacity { NumberAnimation { duration: Theme.motion.effectsFast } }
+                Behavior on scale { NumberAnimation { duration: Theme.motion.spatialFast; easing.type: Easing.OutBack } }
+                transform: Translate {
+                    y: fsHover.hovered ? 0 : -4
+                    Behavior on y { NumberAnimation { duration: Theme.motion.spatialFast; easing.type: Easing.OutBack } }
+                }
+                onClicked: root.videoFullscreen = false
+            }
+
+            states: [
+                State {
+                    name: "fullscreen"
+                    when: root.videoFullscreen
+                    ParentChange {
+                        target: videoStage
+                        parent: fullscreenVideoSlot
+                    }
+                },
+                State {
+                    name: "theater"
+                    when: root.videoTheater && !root.videoFullscreen
+                    ParentChange {
+                        target: videoStage
+                        parent: theaterVideoSlot
+                    }
+                }
+            ]
+            transitions: Transition {
+                ParentAnimation {
+                    NumberAnimation {
+                        properties: "x,y,width,height"
+                        duration: Theme.motion.spatialDefault
+                        easing.type: Easing.BezierSpline
+                        easing.bezierCurve: Theme.motion.emphasized
+                    }
+                }
+            }
+        }
+
+        Menu {
+            id: qualityMenu
+            anchors.fill: parent
+            z: 80
+            property var heights: []
+            onPicked: i => {
+                if (i >= 0 && i < heights.length)
+                    Player.setVideoQuality(heights[i])
+            }
+        }
+    }
+
+    function _openQualityMenu(anchorBtn) {
+        const quals = Player.videoQualities ?? []
+        const cur = Player.videoQuality ?? 0
+        const items = [{ text: I18n.t("Auto (720p)"), icon: cur === 0 ? "check" : "" }]
+        const heights = [0]
+        for (let i = 0; i < quals.length; i++) {
+            const q = quals[i]
+            items.push({ text: q.label ?? (q.height + "p"), icon: cur === q.height ? "check" : "" })
+            heights.push(q.height)
+        }
+        qualityMenu.heights = heights
+        const p = anchorBtn.mapToItem(content, 0, 0)
+        qualityMenu.open(items, Qt.point(p.x, p.y))
     }
 }

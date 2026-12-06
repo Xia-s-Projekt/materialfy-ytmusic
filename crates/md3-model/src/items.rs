@@ -366,14 +366,30 @@ pub struct RadioSeedGroup {
     pub items: Vec<RadioSeed>,
 }
 
-/// A home shelf: key (quick | recent | madeForYou | podcasts | topArtists | topTracks), title,
-/// kind (tiles | tracks | episodes | artists), items — rows of the matching *Item / LibraryEntry.
+/// A YouTube Music Home mood/genre filter chip (`chipCloudRenderer`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct HomeChip {
+    pub key: String,
+    pub title: String,
+    pub browse_id: String,
+    pub params: String,
+}
+
+/// A home shelf: key, title, kind (quick_picks | tiles | videos | artists | episode | tracks),
+/// optional YT Music header metadata (strapline, headerCover, browseId, browseParams, numItemsPerColumn),
+/// and items.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HomeShelf {
     pub key: String,
     pub title: String,
     pub kind: String,
+    pub strapline: String,
+    pub header_cover: String,
+    pub browse_id: String,
+    pub browse_params: String,
+    pub num_items_per_column: u32,
     pub items: Vec<serde_json::Value>,
 }
 

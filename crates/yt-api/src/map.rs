@@ -323,6 +323,7 @@ pub fn home_shelves(home: &[Value]) -> Vec<m::HomeShelf> {
                 title,
                 kind,
                 items,
+                ..Default::default()
             })
         })
         .collect()
@@ -338,6 +339,9 @@ pub fn uri_kind(uri: &str) -> Option<&'static str> {
                 "album" => Some("album"),
                 "artist" => Some("artist"),
                 "playlist" => Some("playlist"),
+                "show" => Some("show"),
+                "episode" => Some("episode"),
+                "radio" => Some("radio"),
                 _ => None,
             }
         }

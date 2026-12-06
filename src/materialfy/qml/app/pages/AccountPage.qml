@@ -189,15 +189,12 @@ Page {
                     text: ({
                         checking: I18n.t("Checking your saved sign-in"),
                         connecting: I18n.t("Checking your account and connecting to YouTube Music"),
-                        browser: I18n.t("Paste the headers JSON below — the app validates and saves it itself."),
+                        browser: I18n.t("Complete Google sign-in in the YouTube Music window — your session will be captured automatically."),
                         error: "",
                         welcome: page.playbackHere
                                  ? I18n.t("Library, search and music on this computer are ready.")
                                  : I18n.t("Library and search are ready. Music on this computer starts when you play a track.")
-                    })[page.shown] ?? (page.compact ? I18n.t("Paste the headers from music.youtube.com below — the app validates and saves them itself.") : I18n.t("YouTube Music has no desktop OAuth: copy the request headers from music.youtube.com (DevTools → Network) and paste them below. The app validates and saves them itself — no files, no terminal.") + " "
-                                       + (Qt.platform.os === "windows" ? I18n.t("Keys are stored in Windows Credential Manager.")
-                                          : Qt.platform.os === "osx" ? I18n.t("Keys are stored in the macOS Keychain.")
-                                          : I18n.t("Keys are stored in the system keychain.")))
+                    })[page.shown] ?? (page.compact ? I18n.t("Sign in directly with Google, or paste cookies/headers below.") : I18n.t("Sign in directly with your Google account — Materialfy captures your YouTube Music session automatically and keeps you signed in across restarts."))
                     type: "bodyMedium"
                     color: Theme.fgSurfaceVariant
                     wrapMode: Text.WordWrap
@@ -266,23 +263,37 @@ Page {
 
                     Button {
                         visible: page.shown === "signedOut"
-                        text: I18n.t("Paste the headers below")
-                        icon: "content_copy"
+                        text: I18n.t("Sign in with Google")
+                        icon: "login"
                         size: "m"
-                        onClicked: page._focusHeaders()
+                        onClicked: Auth.startLogin()
                     }
                     Button {
                         visible: page.shown === "signedOut"
-                        text: I18n.t("Open music.youtube.com")
-                        icon: "open_in_new"
+                        text: I18n.t("Paste cookies / headers")
+                        icon: "content_copy"
                         style: "outlined"
-                        onClicked: Qt.openUrlExternally("https://music.youtube.com")
+                        onClicked: page._focusHeaders()
+                    }
+                    Button {
+                        visible: page.shown === "browser"
+                        text: I18n.t("Cancel")
+                        icon: "close"
+                        style: "outlined"
+                        onClicked: Auth.cancelLogin()
+                    }
+                    Button {
+                        visible: page.shown === "error"
+                        text: I18n.t("Sign in with Google")
+                        icon: "login"
+                        size: "m"
+                        onClicked: Auth.startLogin()
                     }
                     Button {
                         visible: page.shown === "error"
                         text: I18n.t("Retry")
                         icon: "refresh"
-                        size: "m"
+                        style: "outlined"
                         onClicked: Auth.retry()
                     }
                     Button {
@@ -370,6 +381,8 @@ Page {
                             onClicked: {
                                 const err = Auth.saveHeaders(headersEdit.text)
                                 headersErrorLabel.text = err
+                                if (err === "")
+                                    headersEdit.text = ""
                             }
                         }
                         Button {

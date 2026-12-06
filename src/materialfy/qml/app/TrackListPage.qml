@@ -383,6 +383,7 @@ Item {
                             text: modelData.name + (index < page.heroArtistRefs.length - 1 ? "," : "")
                             type: "titleLarge"
                             weight: 600
+                            previewArtistId: modelData.id ?? ""
                             onClicked: Catalog.openArtist(modelData.id)
                         }
                     }

@@ -13,6 +13,9 @@ Item {
     property real amplitude: 3
     property real wavelength: 40
     property real speed: 1              // wave periods per second
+    // The wave keeps running while the main window is calm (inactive or minimized): the floating player is being
+    // used at that very moment, so its wave is not background decoration. Low-power mode and reduced motion still stop it.
+    property bool animateWhenInactive: false
     property real gap: 4
     property color activeColor: Theme.primary
     property color trackColor: Theme.secondaryContainer
@@ -34,7 +37,8 @@ Item {
     property real _phase: 0
 
     TickAnimation {
-        running: root.visible && root._amp > 0.01 && root.speed !== 0 && !Theme.quiet
+        running: root.visible && root._amp > 0.01 && root.speed !== 0
+                 && !(Theme.calm && !root.animateWhenInactive) && !Theme.lowPower
         onTriggered: root._phase = (root._phase + frameTime * root.speed * Math.PI * 2) % (Math.PI * 2)
     }
 

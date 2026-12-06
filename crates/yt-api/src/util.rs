@@ -79,34 +79,9 @@ pub fn duration_ms(value: &str) -> i64 {
     total.saturating_mul(1000)
 }
 
-/// ytmusicapi thumbnails: ascending size, last is largest.
-/// Return the largest at least `px` wide, else the largest.
+/// Pick the best thumbnail and rewrite Google/ytimg URLs to `px`.
 pub fn pick_thumbnail(thumbnails: &[serde_json::Value], px: u32) -> String {
-    if thumbnails.is_empty() {
-        return String::new();
-    }
-    fn url(v: &serde_json::Value) -> &str { v.get("url").and_then(|u| u.as_str()).unwrap_or("") }
-    fn width(v: &serde_json::Value) -> u32 { v.get("width").and_then(|w| w.as_u64()).unwrap_or(0) as u32 }
-    // Exact match is rare (URLs are i.ytimg.com, sizes vary) — pick closest above target.
-    let mut best: Option<&serde_json::Value> = None;
-    for t in thumbnails {
-        match best {
-            None => best = Some(t),
-            Some(b) => {
-                let (bw, tw) = (width(b), width(t));
-                let better = match (bw >= px, tw >= px) {
-                    (true, true) => tw < bw,
-                    (false, true) => true,
-                    (true, false) => false,
-                    (false, false) => tw > bw,
-                };
-                if better {
-                    best = Some(t);
-                }
-            }
-        }
-    }
-    best.map(url).unwrap_or("").to_string()
+    crate::artwork::pick_best_thumbnail(thumbnails, px)
 }
 
 /// Strip HTML tags (descriptions contain them).
@@ -161,14 +136,14 @@ mod tests {
         assert_eq!(duration_ms("2 minutes"), 120_000);
     }
     #[test]
-    fn thumbnail_prefers_smallest_sufficient() {
+    fn thumbnail_prefers_largest() {
         let t = vec![
             serde_json::json!({"url":"lg","width":1080}),
             serde_json::json!({"url":"sm","width":60}),
             serde_json::json!({"url":"md","width":300}),
         ];
-        assert_eq!(pick_thumbnail(&t, 60), "sm");
-        assert_eq!(pick_thumbnail(&t, 100), "md");
+        assert_eq!(pick_thumbnail(&t, 60), "lg");
+        assert_eq!(pick_thumbnail(&t, 100), "lg");
         assert_eq!(pick_thumbnail(&t, 500), "lg");
         assert_eq!(pick_thumbnail(&[], 100), "");
     }

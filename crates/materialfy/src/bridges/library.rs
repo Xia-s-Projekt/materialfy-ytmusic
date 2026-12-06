@@ -626,8 +626,9 @@ impl qobject::Library {
         with_model(&mut self.as_mut().rust_mut().get_mut().liked, |m| m.set_context(context));
     }
 
-    fn on_history(self: Pin<&mut Self>, _delivery: Delivery<HistoryEvent>) {
-        self.sync_recent();
+    fn on_history(mut self: Pin<&mut Self>, _delivery: Delivery<HistoryEvent>) {
+        self.as_mut().sync_recent();
+        self.sync_entries();
     }
 
     fn on_event(mut self: Pin<&mut Self>, delivery: LibraryDelivery) {

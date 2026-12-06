@@ -142,55 +142,105 @@ impl LibraryService {
         });
         let s2 = service.clone();
         rt.spawn(async move { s2.load_all().await; });
+        let s3 = service.clone();
+        let mut auth_rx = service.auth.subscribe();
+        rt.spawn(async move {
+            loop {
+                match auth_rx.recv().await {
+                    Ok(crate::auth::AuthEvent::SignedIn(_)) => {
+                        s3.clone().load_all().await;
+                    }
+                    Ok(crate::auth::AuthEvent::SignedOut) => {
+                        s3.clear_all();
+                    }
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        s3.clone().load_all().await;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
         service
     }
 
+    fn clear_all(&self) {
+        lock(&self.playlists).clear();
+        lock(&self.playlists_info).clear();
+        lock(&self.liked).clear();
+        lock(&self.liked_set).clear();
+        lock(&self.albums).clear();
+        lock(&self.artists).clear();
+        lock(&self.shows).clear();
+        lock(&self.saved).clear();
+        let _ = self.events.send(LibraryEvent::Playlists(ListChange::Reset(vec![])));
+        let _ = self.events.send(LibraryEvent::Liked(ListChange::Reset(vec![])));
+        let _ = self.events.send(LibraryEvent::Albums(ListChange::Reset(vec![])));
+        let _ = self.events.send(LibraryEvent::Artists(ListChange::Reset(vec![])));
+        let _ = self.events.send(LibraryEvent::Shows(ListChange::Reset(vec![])));
+        let _ = self.events.send(LibraryEvent::EntriesChanged);
+    }
+
     async fn load_all(self: Arc<Self>) {
+        use yt_api::parsers::item::ParsedItem;
         let api = self.auth.api();
-        if let Ok(v) = api.get_library_playlists(100).await {
-            let list: Vec<serde_json::Value> = v.as_array().cloned().unwrap_or_default();
-            let items: Vec<PlaylistItem> = list.iter().map(yt_api::map::playlist_item).collect();
+        if let Ok(parsed) = api.get_library_items("FEmusic_liked_playlists").await {
+            let items: Vec<PlaylistItem> = parsed
+                .into_iter()
+                .filter_map(|i| match i {
+                    ParsedItem::Playlist(p, _) if p.playlist_id != "LM" => Some(p),
+                    _ => None,
+                })
+                .collect();
             *lock(&self.playlists) = items.clone();
             let _ = self.events.send(LibraryEvent::Playlists(ListChange::Reset(items)));
             self.clear_error();
         }
-        if let Ok(v) = api.get_liked_songs(200).await {
-            let list: Vec<serde_json::Value> = v
-                .get("tracks")
-                .and_then(|t| t.as_array())
-                .cloned()
-                .unwrap_or_else(|| v.as_array().cloned().unwrap_or_default());
-            let items: Vec<TrackItem> = list.iter().map(yt_api::map::track_item).collect();
+        if let Ok(pl) = api.get_playlist_parsed("LM").await {
+            let items = pl.tracks;
             let ids: HashSet<String> = items.iter().map(|t| t.track_id.clone()).collect();
             *lock(&self.liked) = items.clone();
             *lock(&self.liked_set) = ids;
             let _ = self.events.send(LibraryEvent::Liked(ListChange::Reset(items)));
         }
-        if let Ok(v) = api.get_library_albums(100).await {
-            let list: Vec<serde_json::Value> = v.as_array().cloned().unwrap_or_default();
-            let items: Vec<AlbumItem> = list.iter().map(yt_api::map::album_item).collect();
+        if let Ok(parsed) = api.get_library_items("FEmusic_liked_albums").await {
+            let items: Vec<AlbumItem> = parsed
+                .into_iter()
+                .filter_map(|i| match i {
+                    ParsedItem::Album(mut a) => {
+                        a.saved = true;
+                        Some(a)
+                    }
+                    _ => None,
+                })
+                .collect();
             for item in &items {
-                self.note_saved(&item.uri, item.saved);
+                self.note_saved(&item.uri, true);
             }
             *lock(&self.albums) = items.clone();
             let _ = self.events.send(LibraryEvent::Albums(ListChange::Reset(items)));
         }
-        if let Ok(v) = api.get_library_artists(100).await {
-            let list: Vec<serde_json::Value> = v.as_array().cloned().unwrap_or_default();
-            let items: Vec<ArtistItem> = list.iter().map(yt_api::map::artist_item).collect();
+        if let Ok(parsed) = api.get_library_items("FEmusic_library_corpus_artists").await {
+            let items: Vec<ArtistItem> = parsed
+                .into_iter()
+                .filter_map(|i| match i {
+                    ParsedItem::Artist(a, _) => Some(a),
+                    _ => None,
+                })
+                .collect();
             for item in &items {
                 self.note_saved(&item.uri, true);
             }
             *lock(&self.artists) = items.clone();
             let _ = self.events.send(LibraryEvent::Artists(ListChange::Reset(items)));
         }
-        if let Ok(v) = api.get_library_podcasts(100).await {
-            let list: Vec<serde_json::Value> = v.as_array().cloned().unwrap_or_default();
-            let items: Vec<ShowItem> = list
-                .iter()
-                // "New Episodes" is an auto-playlist, not a podcast: it has no pages
-                .filter(|v| v.get("podcastId").and_then(Value::as_str) != Some("RDPN"))
-                .map(yt_api::map::show_item)
+        if let Ok(parsed) = api.get_library_items("FEmusic_library_non_music_audio_list").await {
+            let items: Vec<ShowItem> = parsed
+                .into_iter()
+                .filter_map(|i| match i {
+                    ParsedItem::Show(s) if s.show_id != "RDPN" => Some(s),
+                    _ => None,
+                })
                 .collect();
             for item in &items {
                 self.note_saved(&item.uri, true);
@@ -292,16 +342,11 @@ impl LibraryService {
 
     async fn fetch_playlist(&self, key: &str) -> Result<PlaylistInfo, YtError> {
         let api = self.auth.api();
-        let v = api.get_playlist(key, 500).await?;
-        let tracks: Vec<TrackItem> = v
-            .get("tracks")
-            .and_then(|t| t.as_array())
-            .map(|a| a.iter().map(yt_api::map::track_item).collect())
-            .unwrap_or_default();
-        let total = tracks.iter().map(|t| t.duration_ms).sum();
+        let parsed = api.get_playlist_parsed(key).await?;
+        let total = parsed.tracks.iter().map(|t| t.duration_ms).sum();
         Ok(PlaylistInfo {
-            item: yt_api::map::playlist_item(&v),
-            tracks,
+            item: parsed.item,
+            tracks: parsed.tracks,
             total_duration_ms: total,
             followed: false,
             duration_ms: total,
@@ -463,12 +508,26 @@ impl LibraryService {
         out
     }
 
-    /// Recently played contexts (local history): playlist, album, artist, podcast.
+    /// Recently played contexts (local history): playlist, album, artist, podcast, or track.
     pub fn recent_entries(&self, limit: usize) -> Vec<LibraryEntry> {
         let mut seen = HashSet::new();
         let mut out = Vec::new();
         for record in self.history.recent(limit.saturating_mul(4).max(40)) {
-            let uri = record.context.context_uri.clone().unwrap_or_default();
+            let uri = record
+                .context
+                .context_uri
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .or_else(|| {
+                    (!record.track.album_id.is_empty())
+                        .then(|| format!("ytmusic:album:{}", record.track.album_id))
+                })
+                .or_else(|| {
+                    (!record.track.track_id.is_empty())
+                        .then(|| format!("ytmusic:track:{}", record.track.track_id))
+                })
+                .unwrap_or_default();
             if uri.is_empty() || !seen.insert(uri.clone()) {
                 continue;
             }
@@ -477,13 +536,31 @@ impl LibraryService {
                 continue;
             }
             let entry_kind = if kind == "track" { "album" } else { kind };
+            let title = if record.context.title.trim().is_empty() {
+                record.track.title.clone()
+            } else {
+                record.context.title.clone()
+            };
+            if title.trim().is_empty() || (title.trim() == id && record.track.artists.trim().is_empty()) {
+                continue;
+            }
+            let subtitle = if !record.track.artists.is_empty() {
+                record.track.artists.clone()
+            } else {
+                kind.to_owned()
+            };
+            let cover = if !record.context.cover.is_empty() {
+                record.context.cover.clone()
+            } else {
+                record.track.cover.clone()
+            };
             out.push(LibraryEntry {
                 kind: entry_kind.to_owned(),
                 id: id.to_owned(),
                 uri: uri.clone(),
-                title: if record.context.title.is_empty() { record.track.title.clone() } else { record.context.title.clone() },
-                subtitle: if record.context.title.is_empty() { "Artist".to_owned() } else { record.context.title.clone() },
-                cover: record.context.cover.clone(),
+                title,
+                subtitle,
+                cover,
                 can_edit: false,
                 read_only: false,
                 played_at: record.played_at.clone(),

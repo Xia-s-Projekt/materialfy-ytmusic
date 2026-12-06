@@ -18,9 +18,10 @@ use std::time::Duration;
 
 use rodio::{ChannelCount, Decoder, DeviceSinkBuilder, MixerDeviceSink, Player, Sample, SampleRate, Source};
 
-/// Window size for Range fetches. 256 KiB stays under Google Video's ~1 MiB
-/// per-token cap while amortizing HTTP overhead.
-const WINDOW: u64 = 256 * 1024;
+/// Window size for Range fetches: 128 KiB (64 KiB initial probe) matches Metrolist Desktop's
+/// HttpRangeInputStream and stays well under CDN range boundaries.
+const INITIAL_WINDOW: u64 = 64 * 1024;
+const WINDOW: u64 = 128 * 1024;
 
 /// PCM batches queued ahead of playback. 16 batches of 8192 frames is roughly
 /// three seconds at 44.1 kHz stereo: enough to ride out jitter, small enough
@@ -28,27 +29,103 @@ const WINDOW: u64 = 256 * 1024;
 const BATCH_FRAMES: usize = 8192;
 const BATCHES: usize = 16;
 
-/// Seekable reader that fetches byte windows from a googlevideo CDN URL on
-/// demand (HTTP Range). rodio's `Decoder` requires `Read + Seek`, and
-/// symphonia may seek to the `moov` atom; this makes that a real stream —
-/// only the bytes the decoder asks for are fetched.
+/// Validate that the first bytes of a fetched audio stream look like a supported container
+/// (ISO BMFF/MP4 `ftyp`, WebM/Matroska EBML, Ogg, FLAC, MP3/ADTS) and not an HTML/JSON error page.
+pub fn validate_audio_magic(bytes: &[u8]) -> io::Result<()> {
+    if bytes.len() < 8 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "CDN returned truncated audio header",
+        ));
+    }
+    let is_mp4 = &bytes[4..8] == b"ftyp" || &bytes[4..8] == b"moov" || &bytes[4..8] == b"styp";
+    let is_ebml = bytes.starts_with(&[0x1A, 0x45, 0xDF, 0xA3]);
+    let is_ogg = bytes.starts_with(b"OggS");
+    let is_flac = bytes.starts_with(b"fLaC");
+    let is_id3_or_sync = bytes.starts_with(b"ID3") || (bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0);
+    if is_mp4 || is_ebml || is_ogg || is_flac || is_id3_or_sync {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "CDN returned unrecognized non-audio data",
+        ))
+    }
+}
+
+/// Probe the first bytes of a CDN stream URL (HTTP Range `0-15`) to verify HTTP 200/206,
+/// non-HTML content type, and valid audio container magic before handing it to rodio.
+pub fn probe_stream(url: &str, send_cdn_headers: bool) -> io::Result<()> {
+    let client = reqwest::blocking::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(10))
+        .build()
+        .map_err(io::Error::other)?;
+    let mut req = client
+        .get(url)
+        .header("Accept", "*/*")
+        .header("Accept-Encoding", "identity")
+        .header("Range", "bytes=0-15");
+    if send_cdn_headers {
+        req = req.header("User-Agent", "Mozilla/5.0");
+    }
+    let res = req.send().map_err(io::Error::other)?;
+    let status = res.status();
+    if !status.is_success() && status != reqwest::StatusCode::PARTIAL_CONTENT {
+        return Err(io::Error::other(format!("CDN HTTP {status}")));
+    }
+    if let Some(ct) = res.headers().get("content-type").and_then(|v| v.to_str().ok()) {
+        if ct.starts_with("text/") || ct.contains("json") || ct.contains("html") {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("CDN returned non-audio content-type: {ct}"),
+            ));
+        }
+    }
+    let bytes = res.bytes().map_err(io::Error::other)?;
+    validate_audio_magic(&bytes)
+}
+
+/// Seekable reader that fetches bounded byte windows from a googlevideo CDN URL on
+/// demand (HTTP Range).
 struct StreamReader {
     url: String,
     client: reqwest::blocking::Client,
     len: Option<u64>,
+    send_cdn_headers: bool,
     pos: u64,
     buf: Vec<u8>,
     buf_start: u64,
+    first_fetch: bool,
 }
 
 impl StreamReader {
-    fn new(url: String) -> io::Result<Self> {
+    fn new(url: String, content_length: u64, send_cdn_headers: bool) -> io::Result<Self> {
         let client = reqwest::blocking::Client::builder()
             .connect_timeout(Duration::from_secs(5))
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(io::Error::other)?;
-        Ok(Self { url, client, len: None, pos: 0, buf: Vec::new(), buf_start: 0 })
+        Ok(Self {
+            url,
+            client,
+            len: (content_length > 0).then_some(content_length),
+            send_cdn_headers,
+            pos: 0,
+            buf: Vec::new(),
+            buf_start: 0,
+            first_fetch: true,
+        })
+    }
+
+    fn apply_headers(&self, mut req: reqwest::blocking::RequestBuilder) -> reqwest::blocking::RequestBuilder {
+        req = req
+            .header("Accept", "*/*")
+            .header("Accept-Encoding", "identity");
+        if self.send_cdn_headers {
+            req = req.header("User-Agent", "Mozilla/5.0");
+        }
+        req
     }
 
     fn ensure_len(&mut self) -> io::Result<u64> {
@@ -56,10 +133,7 @@ impl StreamReader {
             return Ok(len);
         }
         let res = self
-            .client
-            .get(&self.url)
-            .header("Range", "bytes=0-0")
-            .header("User-Agent", "Mozilla/5.0")
+            .apply_headers(self.client.get(&self.url).header("Range", "bytes=0-0"))
             .send()
             .map_err(io::Error::other)?;
         if !res.status().is_success() && res.status() != reqwest::StatusCode::PARTIAL_CONTENT {
@@ -81,21 +155,33 @@ impl StreamReader {
         if at >= self.buf_start && at < self.buf_start + self.buf.len() as u64 {
             return Ok(());
         }
-        let end = at.saturating_add(WINDOW - 1);
+        let len = self.ensure_len()?;
+        let win = if self.first_fetch { INITIAL_WINDOW } else { WINDOW };
+        self.first_fetch = false;
+        let end = at.saturating_add(win - 1).min(len.saturating_sub(1));
         let res = self
-            .client
-            .get(&self.url)
-            .header("Range", format!("bytes={at}-{end}"))
-            .header("User-Agent", "Mozilla/5.0")
+            .apply_headers(self.client.get(&self.url).header("Range", format!("bytes={at}-{end}")))
             .send()
             .map_err(io::Error::other)?;
         let status = res.status();
         if !status.is_success() && status != reqwest::StatusCode::PARTIAL_CONTENT {
             return Err(io::Error::other(format!("CDN HTTP {status}")));
         }
+        if let Some(ct) = res.headers().get("content-type").and_then(|v| v.to_str().ok()) {
+            if ct.starts_with("text/") || ct.contains("json") || ct.contains("html") {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("CDN returned non-audio content-type: {ct}"),
+                ));
+            }
+        }
         let body = res.bytes().map_err(io::Error::other)?;
-        // A server that ignores Range answers 200 with the whole file; that
-        // body starts at byte 0, not at `at`.
+        if body.is_empty() {
+            return Err(io::Error::new(io::ErrorKind::UnexpectedEof, "CDN returned empty body"));
+        }
+        if at == 0 {
+            validate_audio_magic(&body)?;
+        }
         self.buf_start = if status == reqwest::StatusCode::OK { 0 } else { at };
         self.buf = body.to_vec();
         Ok(())
@@ -206,9 +292,9 @@ pub const OPEN_FAILED: &str = "Couldn't open the audio output device";
 /// downloaded file held in memory.
 #[derive(Clone)]
 enum AudioSource {
-    /// Streamed byte windows from a googlevideo URL (Range requests).
-    Url(String),
-    /// A complete file already downloaded (yt-dlp). No network at play time.
+    /// Streamed byte windows from a googlevideo URL (bounded Range requests).
+    Url { url: String, content_length: u64, send_cdn_headers: bool },
+    /// A complete file already downloaded (fallback). No network at play time.
     Bytes(Arc<Vec<u8>>),
 }
 
@@ -261,7 +347,16 @@ impl Audio {
 
     /// Replace the current stream with `url` (InnerTube/CDN), starting at 0.
     pub fn load(&self, url: String) {
-        let _ = self.tx.send(Cmd::Load(AudioSource::Url(url)));
+        self.load_stream(url, 0, false);
+    }
+
+    /// Replace the current stream with bounded Range metadata.
+    pub fn load_stream(&self, url: String, content_length: u64, send_cdn_headers: bool) {
+        let _ = self.tx.send(Cmd::Load(AudioSource::Url {
+            url,
+            content_length,
+            send_cdn_headers,
+        }));
     }
 
     /// Play a fully downloaded file from memory (yt-dlp), starting at 0.
@@ -359,12 +454,21 @@ impl Sink {
     /// Start `source` at `start_ms`, replacing whatever is playing.
     fn start(&mut self, source: AudioSource, start_ms: i64, shared: &Shared) {
         match source.clone() {
-            AudioSource::Url(url) => {
+            AudioSource::Url { url, content_length, send_cdn_headers } => {
                 self.start_with(
                     move || {
-                        let reader = StreamReader::new(url.clone())
+                        let mut reader = StreamReader::new(url.clone(), content_length, send_cdn_headers)
                             .map_err(|e| io::Error::other(format!("Audio stream failed: {e}")))?;
-                        Decoder::new(reader)
+                        let byte_len = reader.ensure_len().ok();
+                        let mut builder = Decoder::builder()
+                            .with_data(reader)
+                            .with_mime_type("audio/mp4")
+                            .with_seekable(true);
+                        if let Some(len) = byte_len {
+                            builder = builder.with_byte_len(len);
+                        }
+                        builder
+                            .build()
                             .map_err(|e| io::Error::other(format!("Audio decode failed: {e}")))
                     },
                     start_ms, shared,
@@ -542,5 +646,18 @@ fn run(rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, initial_volume: f64) {
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
         sink.monitor(&shared);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_audio_magic;
+
+    #[test]
+    fn validates_audio_magic_and_rejects_html_or_truncated() {
+        assert!(validate_audio_magic(b"\x00\x00\x00\x18ftypM4A ").is_ok());
+        assert!(validate_audio_magic(&[0x1A, 0x45, 0xDF, 0xA3, 0x9F, 0x42, 0x86, 0x81]).is_ok());
+        assert!(validate_audio_magic(b"<html>403 Forbidden</html>").is_err());
+        assert!(validate_audio_magic(b"short").is_err());
     }
 }

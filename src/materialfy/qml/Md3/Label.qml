@@ -30,7 +30,7 @@ Text {
     lineHeight: _t.line
     lineHeightMode: Text.FixedHeight
     verticalAlignment: Text.AlignVCenter
-    elide: overflowing ? Text.ElideNone : Text.ElideRight
+    elide: layer.enabled ? Text.ElideNone : Text.ElideRight
     textFormat: Text.PlainText
 
     TextMetrics {
@@ -39,7 +39,7 @@ Text {
         text: root.fade ? root.text : ""
     }
 
-    layer.enabled: overflowing
+    layer.enabled: overflowing && !Theme.lowPower
     layer.effect: ShaderEffect {
         readonly property real fadeFrom: Math.max(0, 1 - root.fadeWidth / Math.max(1, root.width))
         fragmentShader: Qt.resolvedUrl("shaders/fadeedge.frag.qsb")

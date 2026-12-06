@@ -5781,14 +5781,18 @@ name = "yt-api"
 version = "0.5.1"
 dependencies = [
  "anyhow",
+ "hex",
  "log",
  "md3-model",
+ "regex",
  "reqwest",
  "serde",
  "serde_json",
+ "sha1",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
+ "urlencoding",
  "yt-auth",
 ]
 

@@ -71,10 +71,13 @@ Item {
                         Layout.fillWidth: true
                         visible: text !== ""
                         text: {
-                            const n = root.info.followers ?? 0
-                            if (!(n > 0))
-                                return ""
-                            return I18n.nCompact(n, "{0} follower", "{0} followers")
+                            const f = root.info.followers ?? 0
+                            if (f > 0)
+                                return I18n.nCompact(f, "{0} follower", "{0} followers")
+                            const l = root.info.listeners ?? 0
+                            if (l > 0)
+                                return I18n.nCompact(l, "{0} listener", "{0} listeners")
+                            return ""
                         }
                         type: "bodyMedium"
                         color: Theme.fgSurfaceVariant
@@ -110,7 +113,7 @@ Item {
                     enabled: !Radio.locked
                     onClicked: {
                         root.hide()
-                        Radio.playStation("artist:" + (root.info.artistId ?? ""), root.info.name ?? "")
+                        Radio.playStation("ytmusic:artist:" + (root.info.artistId ?? ""), root.info.name ?? "")
                     }
                 }
             }

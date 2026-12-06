@@ -375,9 +375,28 @@ Page {
         else if (b.type === "album") Catalog.openAlbum(b.item.albumId)
         else if (b.type === "playlist") Catalog.openPlaylist({ playlistId: b.item.playlistId, title: b.item.title, cover: b.item.cover })
         else if (b.type === "show") Catalog.openShow(b.item.showId)
-        else if (b.type === "track") {
-            const row = Catalog.searchTracks.find("trackId", b.item.trackId)
-            if (row >= 0) Player.playFrom(Catalog.searchTracks, row)
+        else if (b.type === "episode") {
+            const uri = b.item.uri || ""
+            if (uri !== "") {
+                Player.rememberTrack(b.item)
+                Player.playEpisode(uri, b.item.resumeMs ?? 0)
+            }
+        }
+        else if (b.type === "track" || b.type === "video") {
+            if (b.item.trackId && Player.trackId === b.item.trackId) {
+                Player.togglePlay()
+                return
+            }
+            const row = b.item.trackId ? Catalog.searchTracks.find("trackId", b.item.trackId) : -1
+            if (row >= 0) {
+                Player.playFrom(Catalog.searchTracks, row)
+            } else {
+                const uri = b.item.uri || (b.item.trackId ? "ytmusic:track:" + b.item.trackId : "")
+                if (uri !== "") {
+                    Player.rememberTrack(b.item)
+                    Player.playUris([uri], 0)
+                }
+            }
         }
     }
 }

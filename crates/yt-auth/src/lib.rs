@@ -7,8 +7,13 @@
 //! the file path to `yt-api`'s Python bridge per call.
 
 pub mod store;
+pub mod webview_login;
 
-pub use store::{HeadersAuth, Store};
+pub use store::{
+    HeadersAuth, SavedAccount, SessionData, Store, extract_sapisid, parse_cookie_map,
+    sanitize_cookie_string, sanitize_data_sync_id,
+};
+pub use webview_login::{YT_MUSIC_LOGIN_URL, WebViewLoginError, run_webview_login};
 
 /// Open a URL in the default browser (does not block).
 pub fn open_browser(url: &str) -> Result<(), String> {

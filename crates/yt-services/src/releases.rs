@@ -1,21 +1,20 @@
-//! New releases from YouTube Music's own "New releases" browse: the
-//! personalized Release-Mix playlist (the radar equivalent) plus the fresh
-//! albums/singles grid.
+//! New releases (`FEmusic_new_releases`) via native InnerTube.
 
 use std::sync::Arc;
 
-use serde::Serialize;
-
 use md3_model::PlaylistItem;
+use serde::{Deserialize, Serialize};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 
-use crate::auth::AuthService;
-use crate::history::HistoryService;
-use crate::library::LibraryService;
+use yt_api::parsers::item::ParsedItem;
 use yt_player::PlayerHandle;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+use crate::auth::{AuthEvent, AuthService};
+use crate::history::HistoryService;
+use crate::library::LibraryService;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NewRelease {
     pub id: String,
@@ -58,25 +57,83 @@ impl ReleasesService {
         history: Arc<HistoryService>,
         player: PlayerHandle,
     ) -> Arc<Self> {
-        let (snapshot, _) = watch::channel(ReleasesSnapshot { radar_checked: true, ..Default::default() });
-        Arc::new(Self { rt, auth, _library: library, _history: history, _player: player, snapshot })
+        let (snapshot, _) = watch::channel(ReleasesSnapshot::default());
+        let svc = Arc::new(Self {
+            rt: rt.clone(),
+            auth: auth.clone(),
+            _library: library,
+            _history: history,
+            _player: player,
+            snapshot,
+        });
+        svc.refresh(false);
+
+        let s2 = svc.clone();
+        let mut auth_rx = auth.subscribe();
+        rt.spawn(async move {
+            loop {
+                match auth_rx.recv().await {
+                    Ok(AuthEvent::SignedIn(_) | AuthEvent::SignedOut) => s2.refresh(true),
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    Err(_) => {}
+                }
+            }
+        });
+        svc
     }
 
     pub fn refresh(&self, force: bool) {
-        let (api, snapshot) = (self.auth.api(), self.snapshot.clone());
+        if !force && !self.snapshot.borrow().releases.is_empty() {
+            return;
+        }
+        let api = self.auth.api();
+        let snapshot = self.snapshot.clone();
         self.rt.spawn(async move {
-            let _ = force;
-            let _ = snapshot.send_replace(ReleasesSnapshot { loading: true, radar_checked: true, ..snapshot.borrow().clone() });
+            snapshot.send_modify(|s| {
+                s.loading = true;
+                s.error_text.clear();
+            });
             match api.get_new_releases().await {
-                Ok(value) => {
-                    let (releases, radar) = map_new_releases(&value);
+                Ok(items) => {
+                    let mut releases = Vec::new();
+                    for item in items {
+                        match item {
+                            ParsedItem::Album(a) => releases.push(NewRelease {
+                                id: a.album_id.clone(),
+                                album_id: a.album_id,
+                                uri: a.uri,
+                                title: a.title,
+                                artist: a.artists.clone(),
+                                artists: a.artists,
+                                cover: a.cover,
+                                explicit: a.explicit,
+                                kind: a.kind,
+                                date: if a.year > 0 { a.year.to_string() } else { String::new() },
+                                date_label: if a.year > 0 { a.year.to_string() } else { String::new() },
+                                group: "New".into(),
+                            }),
+                            ParsedItem::Playlist(p, sub) => releases.push(NewRelease {
+                                id: p.playlist_id.clone(),
+                                album_id: p.playlist_id,
+                                uri: p.uri,
+                                title: p.title,
+                                artist: sub.clone(),
+                                artists: sub,
+                                cover: p.cover,
+                                kind: "Playlist".into(),
+                                group: "New".into(),
+                                ..Default::default()
+                            }),
+                            _ => {}
+                        }
+                    }
                     let _ = snapshot.send_replace(ReleasesSnapshot {
                         loading: false,
+                        radar: None,
                         radar_checked: true,
-                        radar,
                         releases: Arc::new(releases),
                         error_text: String::new(),
-                        ..Default::default()
                     });
                 }
                 Err(e) => {
@@ -90,92 +147,11 @@ impl ReleasesService {
             }
         });
     }
-    pub fn snapshot(&self) -> ReleasesSnapshot { self.snapshot.borrow().clone() }
-    pub fn watch(&self) -> watch::Receiver<ReleasesSnapshot> { self.snapshot.subscribe() }
-}
 
-/// Bridge `get_new_releases` `{items: [{title, subtitle, browseId, playlistId,
-/// cover}]}` → (release rows, radar playlist). Returns the release rows for the
-/// grid plus the personalized "New Release Mix" playlist, which is YouTube
-/// Music's equivalent of a release radar: it is refreshed with new music from
-/// the artists the listener follows. The mix is a playlist, so it is excluded
-/// from the album/single grid.
-fn map_new_releases(value: &serde_json::Value) -> (Vec<NewRelease>, Option<PlaylistItem>) {
-    let items = value.get("items").and_then(|i| i.as_array());
-    let Some(items) = items else { return (Vec::new(), None) };
-    let mut out = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut radar: Option<PlaylistItem> = None;
-    for item in items {
-        let text = |k: &str| item.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-        let browse_id = text("browseId");
-        let playlist_id = text("playlistId");
-        // A playlist browse id (VL…) is a playlist even without a watch id.
-        let is_playlist = !playlist_id.is_empty() || browse_id.starts_with("VL");
-        let id = if !browse_id.is_empty() { browse_id.clone() } else { playlist_id.clone() };
-        if id.is_empty() || !seen.insert(id.clone()) {
-            continue;
-        }
-        let title = text("title");
-        if title.is_empty() {
-            continue;
-        }
-        let subtitle = text("subtitle");
-        if is_playlist {
-            let cover = text("cover");
-            // The personalized mix is the radar; any other playlist is kept as
-            // a plain release row (it opens as a playlist).
-            if radar.is_none() && title.contains("Mix") {
-                radar = Some(PlaylistItem {
-                    playlist_id: if !playlist_id.is_empty() { playlist_id.clone() } else { browse_id.clone() },
-                    uri: format!("ytmusic:playlist:{}", if !playlist_id.is_empty() { playlist_id.clone() } else { browse_id.clone() }),
-                    title: title.clone(),
-                    description: subtitle.clone(),
-                    cover: cover.clone(),
-                    ..Default::default()
-                });
-                continue;
-            }
-            out.push(NewRelease {
-                id,
-                album_id: String::new(),
-                uri: format!("ytmusic:playlist:{}", if !playlist_id.is_empty() { playlist_id } else { browse_id }),
-                title,
-                artist: subtitle.clone(),
-                artists: subtitle,
-                cover,
-                explicit: false,
-                kind: String::new(),
-                date: String::new(),
-                date_label: String::new(),
-                group: String::new(),
-            });
-            continue;
-        }
-        // Badge words inside the subtitle mark the release kind.
-        let (kind, group) = if subtitle.contains("Single") || subtitle.contains("EP") {
-            ("Single".to_string(), "single")
-        } else if subtitle.contains("Album") {
-            ("Album".to_string(), "album")
-        } else {
-            (String::new(), "album")
-        };
-        let artists = subtitle.replace(" • ", " · ");
-        let artists = artists.split(" · ").find(|s| !matches!(s.trim(), "Album" | "Single" | "EP")).unwrap_or(&artists).to_string();
-        out.push(NewRelease {
-            id,
-            album_id: browse_id.clone(),
-            uri: format!("ytmusic:album:{browse_id}"),
-            title,
-            artist: artists.clone(),
-            artists,
-            cover: text("cover"),
-            explicit: false,
-            kind,
-            date: String::new(),
-            date_label: String::new(),
-            group: group.to_string(),
-        });
+    pub fn snapshot(&self) -> ReleasesSnapshot {
+        self.snapshot.borrow().clone()
     }
-    (out, radar)
+    pub fn watch(&self) -> watch::Receiver<ReleasesSnapshot> {
+        self.snapshot.subscribe()
+    }
 }
