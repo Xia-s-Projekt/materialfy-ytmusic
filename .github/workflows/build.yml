@@ -1,24 +1,15 @@
-# Builds, tests and packages Materialfy on every supported platform.
-# Runs on pushes to main, on pull requests, manually (Actions -> Build -> Run workflow) and is called
-# by release.yml (workflow_call) for tagged releases. Every platform job is required.
+# Builds, tests and packages Materialfy on every supported platform in parallel (Linux, macOS, Windows).
+# Manual trigger only (Actions -> Build -> Run workflow) or called by release.yml (workflow_call).
 name: Build
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "LICENSE"
-      - "NOTICE"
-  pull_request:
-    branches: [main]
-    paths-ignore:
-      - "**.md"
-      - "docs/**"
-      - "LICENSE"
-      - "NOTICE"
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Build version (tag v1.2.3 or 1.2.3); empty means the version from Cargo.toml"
+        type: string
+        required: false
+        default: ""
   workflow_call:
     inputs:
       version:
@@ -27,19 +18,16 @@ on:
         required: false
         default: ""
 
-# A newer push to the same pull request cancels the run in progress. Pushes to a branch are left
-# alone: the build on main is what the badge in the README reports, so cancelling it means the
-# badge only ever shows the state of a run that never finished.
 concurrency:
-  group: build-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 env:
   QT_VERSION: "6.12.0"
-  QT_ADDONS: "qtshadertools qtimageformats"
+  QT_ADDONS: "qtshadertools qtimageformats qtmultimedia"
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
   RUST_BACKTRACE: "1"
@@ -68,9 +56,7 @@ jobs:
   windows:
     name: Windows x86_64
     needs: meta
-    # Own runner for pushes and tags; pull requests (possibly from forks) never reach it.
-    # Set the repository variable USE_SELF_HOSTED=false to build in the cloud while that machine is off.
-    runs-on: ${{ (github.event_name != 'pull_request' && vars.USE_SELF_HOSTED != 'false') && fromJSON('["self-hosted","Windows","materialfy"]') || 'windows-latest' }}
+    runs-on: windows-latest
     timeout-minutes: 120
     env:
       VERSION: ${{ needs.meta.outputs.version }}
@@ -190,6 +176,7 @@ jobs:
             libxcb1-dev libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 \
             libxcb-render-util0 libxcb-shape0 libxcb-xfixes0 libxcb-sync1 libxcb-xkb1 libxcb-xinerama0 \
             libxcb-glx0 libx11-xcb1 \
+            libxrandr2 libxext6 libdrm2 libbz2-1.0 \
             xvfb xauth libgl1-mesa-dri libegl-mesa0 libglx-mesa0
 
       - uses: actions/checkout@v7

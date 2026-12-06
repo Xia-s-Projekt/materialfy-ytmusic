@@ -1,11 +1,25 @@
-# Release on a v* tag: the same builds as build.yml, published as a GitHub Release.
-# The app checks this repo's latest release and installs the matching asset, verified against SHA256SUMS.txt;
-# asset names must stay stable (see crates/sf-services/src/update).
+# Manual Release workflow: builds Linux (x86_64 + aarch64), macOS (arm64 + x86_64), and Windows (x86_64)
+# in parallel via build.yml, then publishes a GitHub Release with SHA256SUMS.txt.
+# Triggered manually only (Actions -> Release -> Run workflow); never auto-runs on commits or pushes.
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.5.1)"
+        type: string
+        required: true
+      prerelease:
+        description: "Mark as prerelease"
+        type: boolean
+        required: false
+        default: false
+      draft:
+        description: "Create as draft release"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -14,7 +28,7 @@ jobs:
   build:
     uses: ./.github/workflows/build.yml
     with:
-      version: ${{ github.ref_name }}
+      version: ${{ inputs.tag }}
     secrets: inherit
 
   publish:
@@ -37,9 +51,10 @@ jobs:
 
       - uses: softprops/action-gh-release@v3
         with:
-          name: Materialfy ${{ github.ref_name }}
-          tag_name: ${{ github.ref_name }}
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          name: Materialfy ${{ inputs.tag }}
+          tag_name: ${{ inputs.tag }}
+          prerelease: ${{ inputs.prerelease }}
+          draft: ${{ inputs.draft }}
           generate_release_notes: true
           fail_on_unmatched_files: true
           files: |

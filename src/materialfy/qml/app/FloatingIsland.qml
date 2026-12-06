@@ -480,7 +480,7 @@ Window {
                 bottomRightRadius: island.radiusBR
                 antialiasing: true
                 clip: true
-                color: root.mode === "idle" ? (root.colorMode ? Theme.primary : "#101114") : root.body
+                color: root.mode === "idle" ? (root.colorMode ? Theme.primary : "#101114") : coverFill.visible ? "transparent" : root.body
                 // Mac: at rest the black body blends into the notch — the wings are visible as they slide into it
                 border.width: root.mode === "idle" && !root.mac ? 1 : 0
                 border.color: Qt.rgba(1, 1, 1, 0.28)
@@ -492,6 +492,7 @@ Window {
                     anchors.fill: parent
                     visible: root._onCover && root.mode !== "idle"
                     layer.enabled: visible
+                    layer.textureSize: Qt.size(Math.max(1, Math.round(width * Screen.devicePixelRatio)), Math.max(1, Math.round(height * Screen.devicePixelRatio)))
                     layer.effect: MultiEffect {
                         maskEnabled: true
                         maskSource: coverMask
@@ -519,6 +520,7 @@ Window {
                     anchors.fill: parent
                     visible: false
                     layer.enabled: coverFill.visible
+                    layer.textureSize: Qt.size(Math.max(1, Math.round(width * Screen.devicePixelRatio)), Math.max(1, Math.round(height * Screen.devicePixelRatio)))
                     topLeftRadius: island.radiusTL
                     topRightRadius: island.radiusTR
                     bottomLeftRadius: island.radiusBL
