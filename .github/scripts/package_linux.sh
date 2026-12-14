@@ -32,6 +32,11 @@ mkdir -p "$APPDIR/usr/bin/assets"
 cp -r "$ROOT/src/materialfy/assets/fonts" "$APPDIR/usr/bin/assets/fonts"
 find "$ROOT/src/materialfy/assets" -maxdepth 1 -type f \( -name '*.svg' -o -name '*.png' \) \
     -exec cp {} "$APPDIR/usr/bin/assets/" \;
+# YT Music bridge next to the exe: yt-api looks for yt_bridge.py in the exe's ancestors
+# (bridge_path) and vendor/ beside it (vendor_dir) — without it the packaged app has no API backend.
+cp "$ROOT/crates/yt-api/python/yt_bridge.py" "$APPDIR/usr/bin/yt_bridge.py"
+cp -r "$ROOT/crates/yt-api/python/vendor" "$APPDIR/usr/bin/vendor"
+find "$APPDIR/usr/bin/vendor" -name __pycache__ -prune -exec rm -rf {} +
 cp "$ROOT/src/materialfy/assets/materialfy.svg" "$APPDIR/usr/share/icons/hicolor/scalable/apps/materialfy.svg"
 cp "$ROOT/materialfy.png" "$APPDIR/usr/share/icons/hicolor/512x512/apps/materialfy.png"
 

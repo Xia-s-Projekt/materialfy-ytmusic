@@ -29,6 +29,11 @@ mkdir -p "$APP/Contents/MacOS/assets"
 cp -R "$ROOT/src/materialfy/assets/fonts" "$APP/Contents/MacOS/assets/fonts"
 find "$ROOT/src/materialfy/assets" -maxdepth 1 -type f \( -name '*.svg' -o -name '*.png' \) \
     -exec cp {} "$APP/Contents/MacOS/assets/" \;
+# YT Music bridge next to the exe: yt-api looks for yt_bridge.py in the exe's ancestors
+# (bridge_path) and vendor/ beside it (vendor_dir) — without it the packaged app has no API backend.
+cp "$ROOT/crates/yt-api/python/yt_bridge.py" "$APP/Contents/MacOS/yt_bridge.py"
+cp -R "$ROOT/crates/yt-api/python/vendor" "$APP/Contents/MacOS/vendor"
+find "$APP/Contents/MacOS/vendor" -name __pycache__ -prune -exec rm -rf {} +
 
 # .icns from a PNG set of the logo (sips and iconutil ship with every macOS)
 ICONSET="$OUT/materialfy.iconset"

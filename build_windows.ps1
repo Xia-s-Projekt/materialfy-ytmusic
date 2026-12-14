@@ -146,6 +146,14 @@ Copy-Item (Join-Path $srcAssets "fonts") (Join-Path $assets "fonts") -Recurse   
 Get-ChildItem $srcAssets -File | Where-Object { $_.Extension -in ".svg", ".png" } |
     Copy-Item -Destination $assets
 
+# YT Music bridge next to the exe: yt-api looks for yt_bridge.py in the exe's ancestors
+# (bridge_path) and vendor/ beside it (vendor_dir) — without it the packaged app has no API backend.
+$srcBridge = Join-Path $ProjectRoot "crates\yt-api\python"
+Copy-Item (Join-Path $srcBridge "yt_bridge.py") (Join-Path $Stage "yt_bridge.py")
+Copy-Item (Join-Path $srcBridge "vendor") (Join-Path $Stage "vendor") -Recurse
+Get-ChildItem (Join-Path $Stage "vendor") -Recurse -Directory -Filter "__pycache__" |
+    Remove-Item -Recurse -Force
+
 $deployArgs = @("--qmldir", $srcQml, "--no-opengl-sw", "--no-compiler-runtime", "--translations", "ru,pt")   # Qt's own strings for the Russian and Portuguese UI; English needs no catalog
 if ($CargoProfile -eq "release") { $deployArgs = @("--release") + $deployArgs }
 & $WinDeployQt @deployArgs (Join-Path $Stage $ExeName)
