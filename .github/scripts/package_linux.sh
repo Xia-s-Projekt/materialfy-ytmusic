@@ -120,7 +120,7 @@ echo "tar.gz: $TARBALL"
 
 APPIMAGE="$OUT/Materialfy-$VERSION-$ARCH.AppImage"
 rm -f "$APPIMAGE"
-(cd "$OUT" && LDAI_OUTPUT="$APPIMAGE" OUTPUT="$APPIMAGE" \
+(cd "$OUT" && ARCH="$ARCH" LDAI_OUTPUT="$APPIMAGE" OUTPUT="$APPIMAGE" \
     "linuxdeploy-$ARCH.AppImage" --appdir "$APPDIR" --output appimage)
 [ -f "$APPIMAGE" ] || { echo "AppImage was not produced" >&2; exit 1; }
 echo "AppImage: $APPIMAGE"
