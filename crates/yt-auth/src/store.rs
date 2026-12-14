@@ -31,11 +31,20 @@ pub struct SessionData {
 }
 
 impl SessionData {
+    #[cfg(windows)]
+    pub fn google_session(&self) -> Option<&str> {
+        self.authorization.strip_prefix("DPAPI-OAuth ").filter(|s| !s.is_empty() && self.cookie.is_empty())
+    }
+
     pub fn sapisid(&self) -> Option<String> {
         extract_sapisid(&self.cookie)
     }
 
     pub fn has_auth(&self) -> bool {
+        #[cfg(windows)]
+        if self.google_session().is_some() {
+            return true;
+        }
         !self.cookie.trim().is_empty() && self.sapisid().is_some()
     }
 
@@ -331,6 +340,12 @@ impl Store {
 
     pub fn load_session(&self) -> Option<SessionData> {
         let json = std::fs::read_to_string(self.file_path()).ok()?;
+        #[cfg(windows)]
+        if let Ok(session) = serde_json::from_str::<SessionData>(&json) {
+            if session.google_session().is_some() {
+                return Some(session);
+            }
+        }
         HeadersAuth::parse_session(&json).ok()
     }
 

@@ -189,7 +189,7 @@ Page {
                     text: ({
                         checking: I18n.t("Checking your saved sign-in"),
                         connecting: I18n.t("Checking your account and connecting to YouTube Music"),
-                        browser: I18n.t("Complete Google sign-in in the YouTube Music window — your session will be captured automatically."),
+                        browser: Qt.platform.os === "windows" ? I18n.t("Finish signing in with Google in your browser, then return here.") : I18n.t("Complete Google sign-in in the YouTube Music window — your session will be captured automatically."),
                         error: "",
                         welcome: page.playbackHere
                                  ? I18n.t("Library, search and music on this computer are ready.")
