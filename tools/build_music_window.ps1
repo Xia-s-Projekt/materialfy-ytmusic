@@ -19,6 +19,7 @@ try {
         Copy-Item "$sdk\lib\net462\$dll" $dest
         "/reference:$dest\$dll"
     }
+    $refs += '/reference:System.Web.Extensions.dll'
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 @refs "/out:$dest\MusicWindow.exe" "$PSScriptRoot\MusicWindow.cs"
     if ($LASTEXITCODE) { throw 'WebView2 host compilation failed' }
 } finally {

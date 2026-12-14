@@ -6,6 +6,7 @@
 //! plus `VISITOR_DATA`, `DATASYNC_ID`, and `SESSION_INDEX` from `ytcfg`.
 
 use std::process::Stdio;
+#[cfg(not(windows))]
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::oneshot;
@@ -54,10 +55,96 @@ pub fn parse_helper_output_line(line: &str) -> Result<SessionData, WebViewLoginE
     Ok(session)
 }
 
+#[cfg(windows)]
+fn login_host() -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let candidates = [
+        std::env::var_os("MATERIALFY_WEBVIEW_HOST").map(PathBuf::from),
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(|dir| dir.join("WebView").join("MusicWindow.exe"))),
+        std::env::var_os("LOCALAPPDATA").map(|dir| {
+            PathBuf::from(dir)
+                .join("Programs")
+                .join("Materialfy")
+                .join("WebView")
+                .join("MusicWindow.exe")
+        }),
+    ];
+    candidates.into_iter().flatten().find(|path| path.is_file())
+}
+
+/// Windows equivalent of the Linux WebKit2GTK flow: open the embedded WebView2
+/// sign-in window, let the user sign in, and receive every YouTube Music cookie
+/// (including HttpOnly `SAPISID` cookies) from the host's cookie manager.
+///
+/// The host exits as soon as the payload is written, so no browser process is
+/// left running in the background.
+#[cfg(windows)]
+pub async fn run_webview_login(
+    mut cancel: oneshot::Receiver<()>,
+) -> Result<SessionData, WebViewLoginError> {
+    let host = login_host().ok_or_else(|| {
+        WebViewLoginError::Unavailable(
+            "the WebView2 sign-in host is missing (WebView\\MusicWindow.exe); reinstall Materialfy"
+                .into(),
+        )
+    })?;
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or_default();
+    let output = std::env::temp_dir().join(format!(
+        "materialfy-auth-{}-{}.json",
+        std::process::id(),
+        stamp
+    ));
+    let _ = std::fs::remove_file(&output);
+
+    let mut child = Command::new(&host)
+        .arg("--login")
+        .arg(&output)
+        .creation_flags(0x0800_0000)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|e| {
+            WebViewLoginError::Unavailable(format!(
+                "failed to start the WebView2 sign-in window: {e}"
+            ))
+        })?;
+
+    let status = tokio::select! {
+        _ = &mut cancel => {
+            let _ = child.kill().await;
+            let _ = std::fs::remove_file(&output);
+            return Err(WebViewLoginError::Cancelled);
+        }
+        status = child.wait() => status.map_err(|e| {
+            WebViewLoginError::Failed(format!("WebView2 sign-in wait failed: {e}"))
+        })?,
+    };
+
+    let payload = std::fs::read_to_string(&output).ok();
+    let _ = std::fs::remove_file(&output);
+    if let Some(payload) = payload {
+        return parse_helper_output_line(payload.trim());
+    }
+    if status.code() == Some(CANCEL_EXIT_CODE) {
+        return Err(WebViewLoginError::Cancelled);
+    }
+    Err(WebViewLoginError::Failed(format!(
+        "WebView2 sign-in exited without a session ({status})."
+    )))
+}
+
 /// Run the native Linux WebKit2GTK login window and return the captured `SessionData`.
 ///
 /// If `cancel_rx` resolves while the window is open, the child process is terminated and
 /// `Err(WebViewLoginError::Cancelled)` is returned.
+#[cfg(not(windows))]
 pub async fn run_webview_login(
     mut cancel_rx: oneshot::Receiver<()>,
 ) -> Result<SessionData, WebViewLoginError> {
@@ -163,6 +250,7 @@ pub async fn run_webview_login(
     Err(WebViewLoginError::Cancelled)
 }
 
+#[cfg(not(windows))]
 const LINUX_WEBVIEW_SCRIPT: &str = r#"
 import json
 import sys

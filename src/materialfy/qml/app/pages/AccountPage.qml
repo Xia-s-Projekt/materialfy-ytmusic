@@ -12,11 +12,12 @@ Page {
     readonly property bool windowsMusic: Qt.platform.os === "windows"
     property bool musicLaunchFailed: false
     function startMusicLogin() {
-        if (!windowsMusic) {
-            Auth.startLogin()
-            return
-        }
-        musicLaunchFailed = !Qt.openUrlExternally(Qt.resolvedUrl("../../../WebView/MusicWindow.exe"))
+        Auth.startLogin()
+    }
+    function openMusicPlayer() {
+        if (!windowsMusic) return
+        musicLaunchFailed =
+            !Qt.openUrlExternally(Qt.resolvedUrl("../../../WebView/MusicWindow.exe"))
     }
 
     property string st: Auth.state
@@ -203,9 +204,8 @@ Page {
                         welcome: page.playbackHere
                                  ? I18n.t("Library, search and music on this computer are ready.")
                                  : I18n.t("Library and search are ready. Music on this computer starts when you play a track.")
-                    })[page.shown] ?? (page.windowsMusic
-                        ? (page.musicLaunchFailed ? "Could not open the WebView2 music window. Check the Windows installation."
-                            : "Google sign-in and playback stay in the YouTube Music window. Your sign-in is saved there, separate from the native library.")
+                    })[page.shown] ?? (page.musicLaunchFailed
+                        ? "Could not open the separate web player. Check the Windows installation."
                         : (page.compact ? I18n.t("Sign in directly with Google, or paste cookies/headers below.") : I18n.t("Sign in directly with your Google account — Materialfy captures your YouTube Music session automatically and keeps you signed in across restarts.")))
                     type: "bodyMedium"
                     color: Theme.fgSurfaceVariant
@@ -255,7 +255,7 @@ Page {
                 }
 
                 LoginSteps {
-                    visible: page.shown !== "checking" && !page.windowsMusic
+                    visible: page.shown !== "checking"
                     Layout.fillWidth: true
                     Layout.topMargin: page.compact ? 6 : 12
                     compact: page.compact
@@ -314,6 +314,12 @@ Page {
                         icon: "lan"
                         style: "text"
                         onClicked: page._proxy()
+                    }
+                    Button {
+                        visible: page.windowsMusic && (page.shown === "signedOut" || page.shown === "error")
+                        text: I18n.t("Open separate web player")
+                        style: "text"
+                        onClicked: page.openMusicPlayer()
                     }
                     Button {
                         visible: page.shown === "welcome"
