@@ -323,25 +323,6 @@ impl AuthService {
             }
             match res {
                 Ok(session) => {
-                    #[cfg(windows)]
-                    if session.google_session().is_some() {
-                        // Do not replace an existing account until Music accepts the grant.
-                        let probe = yt_api::YtClient::new(None);
-                        probe.set_session(session.clone()).await;
-                        let _ = probe.innertube().ensure_visitor_data().await;
-                        if !matches!(probe.verify_session().await, Ok(SessionCheck::SignedIn(_))) {
-                            snapshot.send_replace(AuthSnapshot {
-                                state: AuthState::Failed,
-                                error_text: "Google authorized Materialfy, but YouTube Music could not verify the account.".into(),
-                                error_code: "other".into(),
-                                web_state: "error".into(),
-                                personal_state: "error".into(),
-                                has_headers: store.has_auth(),
-                                ..Default::default()
-                            });
-                            return;
-                        }
-                    }
                     if let Err(e) = store.save_session(&session) {
                         let _ = snapshot.send_replace(AuthSnapshot {
                             state: AuthState::Failed,

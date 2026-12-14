@@ -133,6 +133,7 @@ Write-Step "Assembling $Stage"
 if (Test-Path $Stage) { Remove-Item $Stage -Recurse -Force }
 New-Item -ItemType Directory -Force $Stage | Out-Null
 Copy-Item $Exe $Stage
+& "$ProjectRoot\tools\build_music_window.ps1" -Stage $Stage
 
 # QML и ресурсы — рядом с exe: оболочка ищет <exe>\qml, assets — соседний каталог
 $srcQml = Join-Path $ProjectRoot "src\materialfy\qml"

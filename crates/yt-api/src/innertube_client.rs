@@ -196,8 +196,6 @@ pub fn inject_pref_cookie(cookie: &str, hl: &str, gl: &str) -> String {
 
 #[derive(Clone)]
 pub struct InnerTubeClient {
-    #[cfg(windows)]
-    oauth: Arc<tokio::sync::Mutex<Option<(String, String, u64)>>>,
     http: reqwest::Client,
     session: Arc<RwLock<SessionData>>,
     store: Option<Store>,
@@ -218,8 +216,6 @@ impl InnerTubeClient {
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
         Self {
-            #[cfg(windows)]
-            oauth: Default::default(),
             http,
             session: Arc::new(RwLock::new(initial)),
             store,
@@ -240,8 +236,6 @@ impl InnerTubeClient {
     }
 
     pub async fn clear_session(&self) {
-        #[cfg(windows)]
-        { *self.oauth.lock().await = None; }
         *self.session.write().await = SessionData::default();
     }
 
@@ -377,12 +371,6 @@ impl InnerTubeClient {
         })
     }
 
-    #[cfg(all(test, windows))]
-    async fn mock_menu(&self, base_url: &'static str) -> Result<(u16, Value), YtError> {
-        self.post_inner(ClientProfile { base_url, ..WEB_REMIX }, "account/account_menu",
-            None, serde_json::Map::new(), true, false).await
-    }
-
     async fn post_inner(
         &self,
         profile: ClientProfile,
@@ -423,20 +411,6 @@ impl InnerTubeClient {
                 req = req.header("X-Goog-Visitor-Id", vd);
             }
 
-            #[cfg(windows)]
-            if let Some(saved) = session.google_session().filter(|_| profile.login_supported && set_login) {
-                let mut cache = self.oauth.lock().await;
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default().as_secs();
-                if !matches!(cache.as_ref(), Some((key, _, expires)) if key == saved && *expires > now + 60) {
-                    let (token, expires) = yt_auth::webview_login::access_token(saved).await
-                        .map_err(|_| YtError::NotSignedIn)?;
-                    *cache = Some((saved.to_owned(), token, expires));
-                }
-                if let Some((_, token, _)) = cache.as_ref() {
-                    req = req.bearer_auth(token);
-                }
-            }
             if profile.login_supported && set_login && !session.cookie.trim().is_empty() {
                 let cookie_hdr = inject_pref_cookie(&session.cookie, &self.hl, &self.gl);
                 req = req
@@ -715,31 +689,6 @@ mod tests {
         let h = compute_sapisidhash_at("my_sapisid", "https://music.youtube.com", 1700000000);
         assert!(h.starts_with("SAPISIDHASH 1700000000_"));
         assert_eq!(h.len(), "SAPISIDHASH 1700000000_".len() + 40);
-    }
-
-    #[cfg(windows)]
-    #[tokio::test]
-    async fn oauth_menu_uses_bearer_without_cookie() {
-        use std::io::{BufRead, BufReader, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = Box::leak(format!("http://{}", listener.local_addr().unwrap()).into_boxed_str());
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let headers: Vec<_> = BufReader::new(&stream).lines().map(Result::unwrap)
-                .take_while(|s| !s.is_empty()).collect();
-            assert!(headers.iter().any(|s| s.eq_ignore_ascii_case("authorization: Bearer mock-access")));
-            assert!(!headers.iter().any(|s| s.to_lowercase().starts_with("cookie:")));
-            let body = r#"{"activeAccountHeaderRenderer":{"accountName":{"runs":[{"text":"Test"}]}}}"#;
-            write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{}", body.len(), body).unwrap();
-        });
-        let mut client = InnerTubeClient::new(None);
-        client.http = reqwest::Client::builder().no_proxy().build().unwrap();
-        client.set_session(SessionData { authorization: "DPAPI-OAuth mock".into(), ..Default::default() }).await;
-        *client.oauth.lock().await = Some(("mock".into(), "mock-access".into(), u64::MAX));
-        let (status, body) = client.mock_menu(base).await.unwrap();
-        server.join().unwrap();
-        assert_eq!(status, 200);
-        assert_eq!(crate::parsers::account::parse_account_menu(&body).unwrap().name, "Test");
     }
 
     #[test]
