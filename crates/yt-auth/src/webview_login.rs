@@ -61,6 +61,17 @@ pub fn parse_helper_output_line(line: &str) -> Result<SessionData, WebViewLoginE
 pub async fn run_webview_login(
     mut cancel_rx: oneshot::Receiver<()>,
 ) -> Result<SessionData, WebViewLoginError> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        // The embedded WebKit2GTK window below is Linux-only (GTK3 + WebKit2GTK Python
+        // bindings). On Windows/macOS spawning it only flashes the `python3` Store stub,
+        // which exits instantly — report Unavailable instead so the caller falls back to
+        // opening music.youtube.com in the default browser for the paste-headers flow.
+        let _ = &cancel_rx;
+        return Err(WebViewLoginError::Unavailable(
+            "the embedded sign-in window is Linux-only; use 'Paste cookies / headers' below".into(),
+        ));
+    }
     let mut cmd = Command::new("python3");
     cmd.arg("-u")
         .arg("-c")
