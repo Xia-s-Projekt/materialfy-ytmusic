@@ -116,16 +116,23 @@ pub async fn run_webview_login(
             ))
         })?;
 
+    let mut cancelled = false;
     let status = tokio::select! {
         _ = &mut cancel => {
-            let _ = child.kill().await;
-            let _ = std::fs::remove_file(&output);
-            return Err(WebViewLoginError::Cancelled);
+            cancelled = true;
+            None
         }
-        status = child.wait() => status.map_err(|e| {
+        status = child.wait() => Some(status.map_err(|e| {
             WebViewLoginError::Failed(format!("WebView2 sign-in wait failed: {e}"))
-        })?,
+        })?),
     };
+    if cancelled {
+        let _ = child.start_kill();
+        let _ = child.wait().await;
+        let _ = std::fs::remove_file(&output);
+        return Err(WebViewLoginError::Cancelled);
+    }
+    let status = status.expect("wait branch yields a status");
 
     let payload = std::fs::read_to_string(&output).ok();
     let _ = std::fs::remove_file(&output);
