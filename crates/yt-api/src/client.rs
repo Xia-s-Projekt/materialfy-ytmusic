@@ -90,6 +90,11 @@ fn python_bin() -> String {
             return p;
         }
     }
+    if cfg!(windows) {
+        // Windows Python installs provide `python`, not `python3` (the latter usually
+        // resolves to the Microsoft Store stub in WindowsApps, which cannot run the bridge).
+        return "python".to_string();
+    }
     for cand in ["/usr/bin/python3", "/usr/local/bin/python3", "/bin/python3"] {
         if std::path::Path::new(cand).is_file() {
             return cand.to_string();
@@ -472,6 +477,11 @@ impl YtClient {
             }
         }
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        #[cfg(windows)]
+        {
+            // The app is a GUI process; without this each bridge call flashes a console window.
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
         let vendor = vendor_dir();
         if vendor.is_dir() {
             let sep = std::path::MAIN_SEPARATOR;
