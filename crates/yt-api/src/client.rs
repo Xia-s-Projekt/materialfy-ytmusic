@@ -9,9 +9,6 @@ use serde_json::{Value, json};
 use thiserror::Error;
 use yt_auth::{SessionData, Store};
 
-#[cfg(windows)]
-mod google;
-
 use crate::innertube_client::{ANDROID_MUSIC_LYRICS, InnerTubeClient, WEB_REMIX};
 use crate::parsers::{
     account::{AccountProfile, is_logged_out, parse_account_menu},
@@ -118,8 +115,6 @@ fn vendor_dir() -> PathBuf {
 
 #[derive(Clone)]
 pub struct YtClient {
-    #[cfg(windows)]
-    google: google::DataApi,
     headers: Option<PathBuf>,
     http_proxy: Option<String>,
     inner: InnerTubeClient,
@@ -134,8 +129,6 @@ impl YtClient {
             .map(|dir| Store::new(dir.to_path_buf()));
         let inner = InnerTubeClient::new(store);
         Self {
-            #[cfg(windows)]
-            google: Default::default(),
             headers,
             http_proxy: None,
             inner,
@@ -146,8 +139,6 @@ impl YtClient {
         let headers = Some(store.file_path());
         let inner = InnerTubeClient::new(Some(store));
         Self {
-            #[cfg(windows)]
-            google: Default::default(),
             headers,
             http_proxy: None,
             inner,
@@ -176,8 +167,6 @@ impl YtClient {
     }
 
     pub async fn clear_session(&self) {
-        #[cfg(windows)]
-        self.google.clear().await;
         self.inner.clear_session().await;
     }
 
@@ -197,10 +186,6 @@ impl YtClient {
     /// - On HTTP 200, checks `is_logged_out(responseContext)` and parses `activeAccountHeaderRenderer`.
     /// - Transient network/5xx errors return `Err(YtError::Network(_))` so callers NEVER log the user out.
     pub async fn verify_session(&self) -> Result<SessionCheck> {
-        #[cfg(windows)]
-        if let Some(saved) = self.inner.session_snapshot().await.google_session() {
-            return self.google.account(saved).await;
-        }
         let (status, body) = self.inner.account_menu().await?;
         if status == 401 || status == 403 {
             tokio::time::sleep(Duration::from_secs(1)).await;
@@ -265,12 +250,6 @@ impl YtClient {
 
     pub async fn get_playlist_parsed(&self, playlist_id: &str) -> Result<ParsedPlaylist> {
         let clean = playlist_id.strip_prefix("VL").unwrap_or(playlist_id);
-        #[cfg(windows)]
-        if let Some(saved) = self.inner.session_snapshot().await.google_session() {
-            if clean == "LM" || clean.starts_with("PL") {
-                return self.google.playlist(saved, clean).await;
-            }
-        }
         let browse_id = if clean.starts_with("FEmusic_") {
             clean.to_string()
         } else {
@@ -341,14 +320,6 @@ impl YtClient {
     }
 
     pub async fn get_library_items(&self, browse_id: &str) -> Result<Vec<ParsedItem>> {
-        #[cfg(windows)]
-        if let Some(saved) = self.inner.session_snapshot().await.google_session() {
-            return if browse_id == "FEmusic_liked_playlists" {
-                self.google.playlists(saved).await
-            } else {
-                Ok(Vec::new())
-            };
-        }
         let resp = self.inner.browse(Some(browse_id), None, None, true).await?;
         Ok(collect_browse_items(&resp))
     }

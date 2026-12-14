@@ -323,24 +323,6 @@ impl AuthService {
             }
             match res {
                 Ok(session) => {
-                    #[cfg(windows)]
-                    if session.google_session().is_some() {
-                        // Check the grant before replacing a working session.
-                        let probe = YtClient::new(None);
-                        probe.set_session(session.clone()).await;
-                        if !matches!(probe.verify_session().await, Ok(SessionCheck::SignedIn(_))) {
-                            snapshot.send_replace(AuthSnapshot {
-                                state: AuthState::Failed,
-                                error_text: "Could not verify your channel. Check YouTube Data API v3 access and your Google account.".into(),
-                                error_code: "other".into(),
-                                web_state: "error".into(),
-                                personal_state: "error".into(),
-                                has_headers: store.has_auth(),
-                                ..Default::default()
-                            });
-                            return;
-                        }
-                    }
                     if let Err(e) = store.save_session(&session) {
                         let _ = snapshot.send_replace(AuthSnapshot {
                             state: AuthState::Failed,

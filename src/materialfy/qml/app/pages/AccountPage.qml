@@ -198,14 +198,14 @@ Page {
                     text: ({
                         checking: I18n.t("Checking your saved sign-in"),
                         connecting: I18n.t("Checking your account and connecting to YouTube Music"),
-                        browser: page.windowsMusic ? "Authorize read-only YouTube access in your default browser." : I18n.t("Complete Google sign-in in the YouTube Music window — your session will be captured automatically."),
+                        browser: I18n.t("Complete Google sign-in in the YouTube Music window — your session will be captured automatically."),
                         error: "",
                         welcome: page.playbackHere
                                  ? I18n.t("Library, search and music on this computer are ready.")
                                  : I18n.t("Library and search are ready. Music on this computer starts when you play a track.")
                     })[page.shown] ?? (page.windowsMusic
                         ? (page.musicLaunchFailed ? "Could not open the WebView2 music window. Check the Windows installation."
-                            : "Sign in with Google to load your YouTube playlists and liked videos here (read-only). The optional web player uses its own sign-in.")
+                            : "Google sign-in and playback stay in the YouTube Music window. Your sign-in is saved there, separate from the native library.")
                         : (page.compact ? I18n.t("Sign in directly with Google, or paste cookies/headers below.") : I18n.t("Sign in directly with your Google account — Materialfy captures your YouTube Music session automatically and keeps you signed in across restarts.")))
                     type: "bodyMedium"
                     color: Theme.fgSurfaceVariant
@@ -278,7 +278,7 @@ Page {
                         text: I18n.t("Sign in with Google")
                         icon: "login"
                         size: "m"
-                        onClicked: Auth.startLogin()
+                        onClicked: page.startMusicLogin()
                     }
                     Button {
                         visible: page.shown === "signedOut"
@@ -299,7 +299,7 @@ Page {
                         text: I18n.t("Sign in with Google")
                         icon: "login"
                         size: "m"
-                        onClicked: Auth.startLogin()
+                        onClicked: page.startMusicLogin()
                     }
                     Button {
                         visible: page.shown === "error"
@@ -322,14 +322,6 @@ Page {
                         size: "m"
                         onClicked: page.router ? page.router.reset("home") : null
                     }
-                }
-
-                Button {
-                    visible: page.windowsMusic && (page.shown === "signedOut" || page.shown === "error")
-                    Layout.alignment: Qt.AlignHCenter
-                    text: "Open separate web player"
-                    style: "outlined"
-                    onClicked: page.startMusicLogin()
                 }
 
                 // Sign-in without a file: copy the JSON from ytmusicapi (the music.youtube.com browser headers)

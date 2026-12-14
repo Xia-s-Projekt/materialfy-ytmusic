@@ -54,55 +54,10 @@ pub fn parse_helper_output_line(line: &str) -> Result<SessionData, WebViewLoginE
     Ok(session)
 }
 
-#[cfg(windows)]
-async fn oauth_helper(saved: &str) -> Result<serde_json::Value, WebViewLoginError> {
-    use tokio::io::AsyncWriteExt;
-    let python = std::env::var("MATERIALFY_PYTHON").unwrap_or_else(|_| "python".into());
-    let failed = || WebViewLoginError::Failed("Google authorization failed. Check the desktop client and consent settings.".into());
-    let mut child = Command::new(python)
-        .args(["-I", "-c", include_str!("windows_oauth.py")])
-        .creation_flags(0x0800_0000)
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
-        .kill_on_drop(true).spawn()
-        .map_err(|_| WebViewLoginError::Failed("Google sign-in requires Python 3.".into()))?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(saved.as_bytes()).await.map_err(|_| failed())?;
-    }
-    let output = child.wait_with_output().await.map_err(|_| failed())?;
-    match output.status.code() {
-        Some(0) => serde_json::from_slice(&output.stdout).map_err(|_| failed()),
-        Some(2) => Err(WebViewLoginError::Cancelled),
-        Some(3) => Err(WebViewLoginError::Failed(
-            r"Set up a Google Desktop OAuth client in %LOCALAPPDATA%\Materialfy\google-oauth.json.".into())),
-        _ => Err(failed()),
-    }
-}
-
-#[cfg(windows)]
-pub async fn run_webview_login(cancel: oneshot::Receiver<()>) -> Result<SessionData, WebViewLoginError> {
-    let result = tokio::select! {
-        _ = cancel => return Err(WebViewLoginError::Cancelled),
-        result = oauth_helper("") => result?,
-    };
-    let saved = result["saved"].as_str().filter(|s| !s.is_empty())
-        .ok_or_else(|| WebViewLoginError::Failed("Missing encrypted Google session".into()))?;
-    Ok(SessionData { authorization: format!("DPAPI-OAuth {saved}"), ..Default::default() })
-}
-
-#[cfg(windows)]
-pub async fn access_token(saved: &str) -> Result<(String, u64), WebViewLoginError> {
-    let result = oauth_helper(saved).await?;
-    match (result["access"].as_str(), result["expires"].as_u64()) {
-        (Some(token), Some(expiry)) if !token.is_empty() => Ok((token.into(), expiry)),
-        _ => Err(WebViewLoginError::Failed("Missing Google access token".into())),
-    }
-}
-
 /// Run the native Linux WebKit2GTK login window and return the captured `SessionData`.
 ///
 /// If `cancel_rx` resolves while the window is open, the child process is terminated and
 /// `Err(WebViewLoginError::Cancelled)` is returned.
-#[cfg(not(windows))]
 pub async fn run_webview_login(
     mut cancel_rx: oneshot::Receiver<()>,
 ) -> Result<SessionData, WebViewLoginError> {
