@@ -20,7 +20,10 @@ try {
         "/reference:$dest\$dll"
     }
     $refs += '/reference:System.Web.Extensions.dll'
-    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 @refs "/out:$dest\MusicWindow.exe" "$PSScriptRoot\MusicWindow.cs"
+    $icon = Join-Path (Split-Path $PSScriptRoot -Parent) 'materialfy.ico'
+    $extra = @()
+    if (Test-Path $icon) { $extra += "/win32icon:$icon" }
+    & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /platform:x64 @refs @extra "/out:$dest\MusicWindow.exe" "$PSScriptRoot\MusicWindow.cs"
     if ($LASTEXITCODE) { throw 'WebView2 host compilation failed' }
 } finally {
     Remove-Item $sdk -Recurse -Force

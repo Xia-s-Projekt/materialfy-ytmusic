@@ -266,67 +266,79 @@ Page {
                     waitingText: page.shown === "browser" ? I18n.t("Waiting for confirmation…") : page.shown === "connecting" ? I18n.t("Signing in…") : ""
                 }
 
-                // Actions
-                RowLayout {
+                // Actions: primary on one row, secondary on another — a single row of four buttons
+                // needs ~800 px and used to widen the column past its cap, clipping at narrow widths.
+                ColumnLayout {
                     visible: page.shown !== "checking" && page.shown !== "connecting"
                     Layout.alignment: Qt.AlignHCenter
                     Layout.topMargin: 8
-                    spacing: 12
+                    spacing: 4
 
-                    Button {
-                        visible: page.shown === "signedOut"
-                        text: I18n.t("Sign in with Google")
-                        icon: "login"
-                        size: "m"
-                        onClicked: page.startMusicLogin()
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        spacing: 12
+
+                        Button {
+                            visible: page.shown === "signedOut"
+                            text: I18n.t("Sign in with Google")
+                            icon: "login"
+                            size: "m"
+                            onClicked: page.startMusicLogin()
+                        }
+                        Button {
+                            visible: page.shown === "signedOut"
+                            text: I18n.t("Paste cookies / headers")
+                            icon: "content_copy"
+                            style: "outlined"
+                            onClicked: page._focusHeaders()
+                        }
+                        Button {
+                            visible: page.shown === "browser"
+                            text: I18n.t("Cancel")
+                            icon: "close"
+                            style: "outlined"
+                            onClicked: Auth.cancelLogin()
+                        }
+                        Button {
+                            visible: page.shown === "error"
+                            text: I18n.t("Sign in with Google")
+                            icon: "login"
+                            size: "m"
+                            onClicked: page.startMusicLogin()
+                        }
+                        Button {
+                            visible: page.shown === "error"
+                            text: I18n.t("Retry")
+                            icon: "refresh"
+                            style: "outlined"
+                            onClicked: Auth.retry()
+                        }
+                        Button {
+                            visible: page.shown === "welcome"
+                            text: I18n.t("Get started")
+                            icon: "arrow_forward"
+                            size: "m"
+                            onClicked: page.router ? page.router.reset("home") : null
+                        }
                     }
-                    Button {
-                        visible: page.shown === "signedOut"
-                        text: I18n.t("Paste cookies / headers")
-                        icon: "content_copy"
-                        style: "outlined"
-                        onClicked: page._focusHeaders()
-                    }
-                    Button {
-                        visible: page.shown === "browser"
-                        text: I18n.t("Cancel")
-                        icon: "close"
-                        style: "outlined"
-                        onClicked: Auth.cancelLogin()
-                    }
-                    Button {
-                        visible: page.shown === "error"
-                        text: I18n.t("Sign in with Google")
-                        icon: "login"
-                        size: "m"
-                        onClicked: page.startMusicLogin()
-                    }
-                    Button {
-                        visible: page.shown === "error"
-                        text: I18n.t("Retry")
-                        icon: "refresh"
-                        style: "outlined"
-                        onClicked: Auth.retry()
-                    }
-                    Button {
+
+                    RowLayout {
+                        Layout.alignment: Qt.AlignHCenter
+                        spacing: 4
                         visible: page.shown === "signedOut" || page.shown === "error"
-                        text: I18n.t("Proxy settings")
-                        icon: "lan"
-                        style: "text"
-                        onClicked: page._proxy()
-                    }
-                    Button {
-                        visible: page.windowsMusic && (page.shown === "signedOut" || page.shown === "error")
-                        text: I18n.t("Open separate web player")
-                        style: "text"
-                        onClicked: page.openMusicPlayer()
-                    }
-                    Button {
-                        visible: page.shown === "welcome"
-                        text: I18n.t("Get started")
-                        icon: "arrow_forward"
-                        size: "m"
-                        onClicked: page.router ? page.router.reset("home") : null
+
+                        Button {
+                            text: I18n.t("Proxy settings")
+                            icon: "lan"
+                            style: "text"
+                            onClicked: page._proxy()
+                        }
+                        Button {
+                            visible: page.windowsMusic
+                            text: I18n.t("Open separate web player")
+                            style: "text"
+                            onClicked: page.openMusicPlayer()
+                        }
                     }
                 }
 

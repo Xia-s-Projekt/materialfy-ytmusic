@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.IO;
 using System.Text;
 using System.Windows.Forms;
@@ -148,15 +149,43 @@ class LoginWindow : Form {
     };
     static readonly string[] AuthCookieNames = { "SAPISID", "__Secure-3PAPISID", "__Secure-1PAPISID" };
 
+    // Material 3 dark colors, matching the app's sign-in page.
+    static readonly Color Canvas = Color.FromArgb(20, 18, 24);
+    static readonly Color SurfaceHigh = Color.FromArgb(33, 31, 38);
+    static readonly Color PrimaryTone = Color.FromArgb(208, 188, 255);
+    static readonly Color OnPrimaryTone = Color.FromArgb(56, 30, 114);
+    static readonly Color TextMain = Color.FromArgb(230, 225, 229);
+    static readonly Color TextMuted = Color.FromArgb(202, 196, 208);
+    static readonly Color OutlineTone = Color.FromArgb(73, 69, 79);
+
     readonly WebView2 browser = new WebView2();
-    readonly Label status = new Label {
-        Dock = DockStyle.Top,
-        Height = 42,
-        Text = "Sign in with your Google account. The window closes when your session is captured."
+    readonly Panel header = new Panel { Dock = DockStyle.Top, Height = 88, BackColor = Canvas };
+    readonly Label heading = new Label {
+        Text = "Sign in to YouTube Music",
+        Font = new Font("Segoe UI Semibold", 12f),
+        ForeColor = TextMain,
+        AutoSize = true,
+        Location = new Point(20, 14)
     };
-    readonly Panel bar = new Panel { Dock = DockStyle.Bottom, Height = 52 };
-    readonly Button done = new Button { Text = "Complete sign-in", Dock = DockStyle.Right, Width = 150 };
-    readonly Button cancel = new Button { Text = "Cancel", Dock = DockStyle.Right, Width = 100 };
+    readonly Label status = new Label {
+        Text = "Sign in with Google. This window closes by itself once the session is captured.",
+        Font = new Font("Segoe UI", 9f),
+        ForeColor = TextMuted,
+        AutoSize = false,
+        Height = 34,
+        Location = new Point(20, 46)
+    };
+    readonly FlowLayoutPanel bar = new FlowLayoutPanel {
+        Dock = DockStyle.Bottom,
+        Height = 68,
+        FlowDirection = FlowDirection.RightToLeft,
+        WrapContents = false,
+        BackColor = SurfaceHigh,
+        Padding = new Padding(16)
+    };
+    readonly Button done = new Button { Text = "Complete sign-in", Size = new Size(160, 36), Margin = new Padding(8, 0, 0, 0) };
+    readonly Button cancel = new Button { Text = "Cancel", Size = new Size(96, 36), Margin = new Padding(0) };
+    readonly Button retry = new Button { Text = "Retry", Size = new Size(84, 36), Margin = new Padding(8, 0, 0, 0), Visible = false };
     readonly Timer poll = new Timer { Interval = 1500 };
     readonly string output;
     readonly string profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -169,18 +198,33 @@ class LoginWindow : Form {
     public LoginWindow(string outputPath) {
         output = outputPath;
         Text = "Materialfy - Sign in to YouTube Music";
-        Width = 640;
-        Height = 820;
+        Width = 900;
+        Height = 860;
+        MinimumSize = new Size(580, 520);
         StartPosition = FormStartPosition.CenterScreen;
+        BackColor = Canvas;
+        ForeColor = TextMain;
+        Font = new Font("Segoe UI", 9f);
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
         browser.Dock = DockStyle.Fill;
-        bar.Padding = new Padding(8);
-        cancel.Click += delegate { Close(); };
+        browser.DefaultBackgroundColor = Canvas;
+        StylePrimary(done);
+        StyleSecondary(cancel);
+        StyleSecondary(retry);
         done.Click += delegate { BeginCapture(true); };
+        cancel.Click += delegate { Close(); };
+        retry.Click += delegate { retry.Visible = false; browser.Reload(); };
+        status.Width = Width - 40;
+        status.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+        header.Controls.Add(heading);
+        header.Controls.Add(status);
+        header.SizeChanged += delegate { status.Width = Math.Max(120, header.ClientSize.Width - 40); };
         bar.Controls.Add(done);
         bar.Controls.Add(cancel);
+        bar.Controls.Add(retry);
         Controls.Add(browser);
         Controls.Add(bar);
-        Controls.Add(status);
+        Controls.Add(header);
         browser.CreationProperties = new CoreWebView2CreationProperties { UserDataFolder = profile };
         Shown += delegate { StartBrowser(); };
         poll.Tick += delegate { BeginCapture(false); };
@@ -188,6 +232,38 @@ class LoginWindow : Form {
             poll.Stop();
             try { browser.Dispose(); } catch (Exception) { }
         };
+    }
+
+    protected override void OnHandleCreated(EventArgs e) {
+        base.OnHandleCreated(e);
+        // Dark title bar and rounded corners (Windows 11); older Windows simply ignores these.
+        int dark = 1;
+        if (DwmSetWindowAttribute(Handle, 20, ref dark, sizeof(int)) != 0)
+            DwmSetWindowAttribute(Handle, 19, ref dark, sizeof(int));
+        int round = 2;
+        DwmSetWindowAttribute(Handle, 33, ref round, sizeof(int));
+    }
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    static void StylePrimary(Button button) {
+        button.FlatStyle = FlatStyle.Flat;
+        button.FlatAppearance.BorderSize = 0;
+        button.BackColor = PrimaryTone;
+        button.ForeColor = OnPrimaryTone;
+        button.Font = new Font("Segoe UI Semibold", 9.5f);
+        button.Cursor = Cursors.Hand;
+    }
+
+    static void StyleSecondary(Button button) {
+        button.FlatStyle = FlatStyle.Flat;
+        button.FlatAppearance.BorderSize = 1;
+        button.FlatAppearance.BorderColor = OutlineTone;
+        button.BackColor = SurfaceHigh;
+        button.ForeColor = PrimaryTone;
+        button.Font = new Font("Segoe UI", 9.5f);
+        button.Cursor = Cursors.Hand;
     }
 
     async void StartBrowser() {
